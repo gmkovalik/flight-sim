@@ -18,7 +18,11 @@ satellite imagery, real terrain and every paved runway on Earth, with combat mis
 | B | Wheel brakes |
 | Tab, 1–5 | Camera views |
 | Space | Guns |
-| Enter | Fire missile (R switches type, T switches target) |
+| Enter | Fire missile (the weapon is chosen automatically for the target; R switches type) |
+| T / U | Next target / designate what you are looking at (anything: aircraft, ships, vehicles, a ground point) |
+| K, Shift+K | Radar range, radar on/standby |
+| J | Target camera (picture-in-picture) |
+| Z, hold X | Zoom 1×–8×, zoom in close |
 | N | Drop bomb (follow the CCIP pipper) |
 | C | Flares |
 | Esc | Menu |

@@ -224,10 +224,11 @@ function renderKeys() {
   const k = s => s.split(' ').map(x => `<kbd>${x}</kbd>`).join(' ');
   $('keysBox').innerHTML =
     t('Simple — WASD / arrows', [[k('W S') + ' or ' + k('↑ ↓'), 'Pitch down / up (stick forward / back)'], [k('A D') + ' or ' + k('← →'), 'Roll left / right'], [k('Q E'), 'Rudder left / right'], [k('Shift Ctrl'), 'Throttle up / down (also + − or PgUp PgDn); tap Shift again at 100% for afterburner'], ['', 'Automatic trim, turn coordination, wings-level and stall protection']], S.scheme === 'simple') +
-    t('Advanced — full aircraft controls', [[k('↑ ↓') + ' / ' + k('Num8 Num2'), 'Elevator (push / pull)'], [k('← →') + ' / ' + k('Num4 Num6'), 'Ailerons'], [k('Z X') + ' or ' + k('Q E'), 'Rudder and nosewheel steering'], [k('Shift Ctrl') + ' ' + k('PgUp PgDn'), 'Throttle up / down; ' + k('F1') + ' idle, ' + k('F2 F3') + ' step, ' + k('F4') + ' full / afterburner'], [k('[ ]') + ' / ' + k('Num7 Num1'), 'Elevator trim nose down / up'], [k('Y'), 'Mouse yoke on / off'], [k('Backspace'), 'Reverse thrust (on ground, idle)'], [k('P'), 'Autopilot (heading, altitude) — panel bottom right'], ['Gamepad', 'Left stick pitch/roll, right stick rudder, triggers throttle, A gun, B missile, X flares, Y camera']], S.scheme === 'advanced') +
+    t('Advanced — full aircraft controls', [[k('↑ ↓') + ' / ' + k('Num8 Num2'), 'Elevator (push / pull)'], [k('← →') + ' / ' + k('Num4 Num6'), 'Ailerons'], [k('Q E'), 'Rudder and nosewheel steering'], [k('Shift Ctrl') + ' ' + k('PgUp PgDn'), 'Throttle up / down; ' + k('F1') + ' idle, ' + k('F2 F3') + ' step, ' + k('F4') + ' full / afterburner'], [k('[ ]') + ' / ' + k('Num7 Num1'), 'Elevator trim nose down / up'], [k('Y'), 'Mouse yoke on / off'], [k('Backspace'), 'Reverse thrust (on ground, idle)'], [k('P'), 'Autopilot (heading, altitude) — panel bottom right'], ['Gamepad', 'Left stick pitch/roll, right stick rudder, triggers throttle, A gun, B missile, X flares, Y camera']], S.scheme === 'advanced') +
     t('Aircraft systems', [[k('G'), 'Landing gear'], [k('F V'), 'Flaps extend / retract one notch'], [k('B'), 'Wheel brakes (hold); ' + k('Shift') + '+' + k('B') + ' parking brake'], [k('/'), 'Speed brake / spoilers'], [k('L'), 'Exterior lights'], [k('P'), 'Autopilot engage / disengage']]) +
     t('Views and display', [[k('Tab'), 'Next camera'], [k('1 2 3 4 5'), 'Cockpit, chase, orbit, fly-by, tower'], ['Mouse drag', 'Look around / orbit'], ['Wheel', 'Zoom'], [k('H'), 'HUD and data on / off'], [k('M'), 'Moving map'], [k('I'), 'Instrument panel'], [k('Esc'), 'Pause menu']]) +
-    t('Combat', [[k('Space'), 'Guns (hold)'], [k('Enter'), 'Fire selected missile'], [k('R'), 'Select IR / radar / air-to-ground missile'], [k('T'), 'Next target'], [k('N'), 'Release bomb (follow the CCIP pipper)'], [k('C'), 'Flares']]);
+    t('Combat', [[k('Space'), 'Guns (hold)'], [k('Enter'), 'Fire selected missile'], [k('R'), 'Select IR / radar / air-to-ground missile'], [k('T'), 'Next target (the sim also auto-tracks what you look at)'], [k('U'), 'Designate / lock what is in the centre of view (or a ground point)'], [k('K'), 'Radar range'], [k('Shift') + k('K'), 'Radar on / standby'], [k('J'), 'Target camera'], [k('N'), 'Release bomb (follow the CCIP pipper)'], [k('C'), 'Flares']]);
+    t('Zoom', [[k('Z'), 'Zoom 1× / 2× / 4× / 8×'], [k('X'), 'Hold to zoom in close'], ['Mouse wheel', 'Zoom (cockpit) / camera distance']]);
 }
 function updateSummary() {
   const a = AIRCRAFT.find(x => x.id === C.ac), ap = W.airports.get(C.apt);
@@ -382,6 +383,11 @@ addEventListener('keydown', e => {
     case 'Enter': case 'NumpadEnter': if (sp.weapons) combat.playerMissile(); break;
     case 'KeyN': if (sp.weapons) combat.playerBomb(); break;
     case 'KeyT': combat.cycleTarget(); if (combat.sel) toast('Target: ' + combat.sel.name); break;
+    case 'KeyU': combat.designate(); break;
+    case 'KeyZ': zoomLevel = ZOOMS[(ZOOMS.indexOf(zoomLevel) + 1) % ZOOMS.length]; toast('Zoom ' + zoomLevel + '×', 1); break;
+    case 'KeyK': if (e.shiftKey) { combat.radarOn = !combat.radarOn; toast('Radar ' + (combat.radarOn ? 'on' : 'off (standby)')); }
+      else { const R = [10, 20, 40, 80, 160], i = R.indexOf(Math.round(combat.radarRange / 1852)); combat.radarRange = R[(i + 1) % R.length] * 1852; toast('Radar range ' + Math.round(combat.radarRange / 1852) + ' nm', 1.2); } break;
+    case 'KeyJ': pipOn = !pipOn; toast('Target camera ' + (pipOn ? 'on' : 'off'), 1.2); break;
     case 'KeyC': combat.playerFlares(); break;
     case 'F1': pl.thr = 0; break;
     case 'F2': pl.thr = Math.max(0, pl.thr - 0.1); break;
@@ -418,7 +424,7 @@ function readInput(dt) {
   if (adv) {
     tp = (k('ArrowDown') || k('Numpad2') ? 1 : 0) - (k('ArrowUp') || k('Numpad8') ? 1 : 0);
     tr = (k('ArrowRight') || k('Numpad6') ? 1 : 0) - (k('ArrowLeft') || k('Numpad4') ? 1 : 0);
-    ty = (k('KeyX') || k('KeyE') || k('NumpadEnter') && false ? 1 : 0) - (k('KeyZ') || k('KeyQ') ? 1 : 0);
+    ty = (k('KeyE') ? 1 : 0) - (k('KeyQ') ? 1 : 0);
   } else {
     tp = (k('KeyS') || k('ArrowDown') ? 1 : 0) - (k('KeyW') || k('ArrowUp') ? 1 : 0);
     tr = (k('KeyD') || k('ArrowRight') ? 1 : 0) - (k('KeyA') || k('ArrowLeft') ? 1 : 0);
@@ -501,6 +507,32 @@ $('ap').addEventListener('click', e => {
 
 // ---------------- cameras ----------------
 const VIEWS = ['cockpit', 'chase', 'orbit', 'flyby', 'tower'];
+// Zoom: Z steps 1×/2×/4×/8×, holding X zooms to at least 6× in any view (eased). Applied on top of each view's own field of view.
+const ZOOMS = [1, 2, 4, 8]; let zoomLevel = 1, zoomCur = 1, zoomApplied = 1, pipOn = false;
+function applyZoom(dt) {
+  const want = keys.has('KeyX') ? Math.max(6, zoomLevel) : zoomLevel;
+  zoomCur += (want - zoomCur) * (1 - Math.exp(-dt * 8));
+  if (Math.abs(zoomCur - want) < 0.01) zoomCur = want;
+  camera.fov = clamp(camera.fov / zoomCur, 0.5, 120); zoomApplied = zoomCur; camera.updateProjectionMatrix();
+}
+function unapplyZoom() { if (zoomApplied !== 1) { camera.fov *= zoomApplied; zoomApplied = 1; } }
+// Target camera (J): a picture-in-picture view from the aircraft toward the selected target, zoomed to fit it.
+const tcam = new THREE.PerspectiveCamera(5, 1.4, 1, 400000);
+function renderPip() {
+  const sel = combat.sel; if (!pipOn || !sel || !plane || state !== 'fly') { hud.pip = null; return; }
+  const w = Math.round(Math.min(360, innerWidth * 0.28)), h = Math.round(w * 0.68), x = innerWidth - w - 16, y = 120;
+  const d = Math.max(30, sel.pos.distanceTo(plane.pos));
+  tcam.position.copy(plane.pos).add(_v.set(0, -2, 0).applyQuaternion(plane.q));
+  tcam.up.set(0, 1, 0); tcam.lookAt(sel.pos);
+  tcam.fov = clamp(2 * Math.atan(Math.max(6, (sel.radius || 8) * 3) / d) / D2R, 0.15, 40); tcam.aspect = w / h; tcam.near = Math.max(0.5, d * 0.002); tcam.far = d * 4 + 20000; tcam.updateProjectionMatrix();
+  const vis = model.root.visible; model.root.visible = false;
+  const yGL = innerHeight - y - h;
+  renderer.setScissorTest(true); renderer.setScissor(x, yGL, w, h); renderer.setViewport(x, yGL, w, h);
+  renderer.clear(true, true, false); renderer.render(scene, tcam);
+  renderer.setScissorTest(false); renderer.setViewport(0, 0, innerWidth, innerHeight);
+  model.root.visible = vis;
+  hud.pip = { x, y, w, h, name: sel.name, d };
+}
 function setView(v) { view = v; camState.init = false; camState.flyby = null; camera.fov = +S.fov; camera.updateProjectionMatrix(); toast(v[0].toUpperCase() + v.slice(1) + ' view', 1.2); }
 function cycleView() { setView(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]); }
 const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
@@ -632,13 +664,14 @@ function syncModel(dt) {
   for (const f of P.fans) f.rotation.z -= dt * (pl.crashed ? 0 : 1.5 + pl.n1 * 26);
   const envI = 0.15 + 0.85 * W.env.day; for (const mt of P.mats) mt.envMapIntensity = envI;
   if (cockpit) {
-    cockpit.group.visible = view === 'cockpit' && S.cockpit3d;
+    cockpit.group.visible = view === 'cockpit' && S.cockpit3d && zoomCur < 1.6;   // zoomed in: look past the cockpit
     if (P.canopy) P.canopy.visible = view !== 'cockpit';   // the tinted outer shell would fog the view from inside
     if (tub) {
       if (view === 'cockpit' && S.cockpit3d) { m.root.updateMatrixWorld(); tub.local.forEach((p, i) => tub.planes[i].copy(p).applyMatrix4(m.root.matrixWorld)); }
       else tub.planes[0].set(_v.set(1, 0, 0), 1e9);   // nothing is inside all six planes → nothing clipped
     }
-    cockpit.update(pl, { plane: pl, units: S.units, combat, combatOn: !!(C.mission !== 'free' || pl.spec.mil) });
+    if (cockpit.group.visible) { const cl = combat.radarOn ? combat.allContacts().filter(e => e.hostile || e.kind !== 'ground' || e === combat.sel).slice(0, 200).map(e => ({ pos: e.pos, vel: e.vel, kind: e.kind, hostile: !!e.hostile, ref: e, name: e.name })) : [];
+      cockpit.update(pl, { plane: pl, units: S.units, combat, combatOn: !!(C.mission !== 'free' || pl.spec.mil), contacts: cl, radarRange: Math.round(combat.radarRange / 1852) }); }
   }
   P.gear.visible = pl.gearPos > 0.02; P.gear.scale.y = 0.25 + 0.75 * pl.gearPos;
   const flick = 0.85 + Math.random() * 0.3;
@@ -780,13 +813,17 @@ function frame(t) {
       $('ap').style.bottom = up + 'px';
     }
   } else if (state === 'end' && plane) { combat.update(dt); }
+  unapplyZoom();
   if (state !== 'paused' && !(menuFromPause && state !== 'fly')) updateCamera(dt);
+  if (plane && state === 'fly') applyZoom(dt);
+  if (plane) combat.look = view === 'cockpit' ? new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion) : null;
   W.update(state === 'paused' || menuFromPause ? 0 : dt, camera, { agl: plane ? plane.agl : 1000, buildings: S.buildings, trees: S.trees });
   if (plane) hud.draw({ plane, camera, combat, combatOn: !!(C.mission !== 'free' || plane.spec.mil), view, units: S.units, hudOn, mapOn, panel: S.panel, cockpit3d: S.cockpit3d, hudAlways: S.hudAlways, scheme: S.scheme, agl: plane.agl, pullUp: plane._warn?.pullUp, gearWarn: plane._warn?.gearWarn });
   else { hud.h.clearRect(0, 0, hud.hc.width, hud.hc.height); $('panel').style.display = 'none'; $('map').style.display = 'none'; }
   snd.update({ plane, view, combat, combatOn: !!plane, firing, paused: state !== 'fly' });
   $('toast').style.opacity = performance.now() < toastT ? 1 : 0;
   renderer.render(scene, camera);
+  renderPip();
   if (state === 'menu' || menuFromPause) preview.render();
 }
 

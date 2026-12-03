@@ -144,6 +144,17 @@ const MISSILE = {
   agm: { acc: 160, burn: 3.5, maxG: 16, life: 40, fuse: 6, seeker: 35, dmg: 160, name: 'AGM' },
   sam: { acc: 240, burn: 6.0, maxG: 26, life: 45, fuse: 16, seeker: 60, dmg: 90, name: 'SAM' },
 };
+const SHIP_NAMES = { container: 'Container ship', tanker: 'Tanker', bulk: 'Bulk carrier', cruise: 'Cruise ship', ferry: 'Ferry', fishing: 'Trawler', yacht: 'Yacht', destroyer: 'Destroyer', frigate: 'Frigate', patrol: 'Patrol boat' };
+// A neutral contact (traffic, ship, vehicle) wrapped so the sensors and weapons treat it like an enemy unit.
+class Contact {
+  constructor(cs, kind, name, radius, hp, getPos, getVel, onKill) {
+    this.cs = cs; this.kind = kind; this.name = name; this.radius = radius; this.hp = hp; this.alive = true; this.hostile = false;
+    this.pos = new THREE.Vector3(); this.vel = new THREE.Vector3(); this.getPos = getPos; this.getVel = getVel; this.onKill = onKill;
+    getPos(this); getVel(this);
+  }
+  refresh() { if (this.alive) { this.getPos(this); this.getVel(this); } }
+  damage(d) { if (!this.alive) return; this.hp -= d; if (this.hp <= 0) { this.alive = false; this.onKill(this); this.cs.fx.msg(this.name + ' destroyed'); } }
+}
 export class Combat {
   constructor(scene, fx) {
     this.scene = scene; this.fx = fx;
@@ -156,6 +167,7 @@ export class Combat {
     this.tracers.frustumCulled = false; scene.add(this.tracers);
     this.player = null; this.sel = null; this.wpn = 'ir'; this.lockT = 0; this.locked = false; this.mission = 'free'; this.kills = 0; this.score = 0; this.done = false;
     this.mws = 0; this.gunHeat = 0;
+    this.cmap = new Map(); this.neutral = []; this.radarRange = 74080; this.radarOn = true; this.autoWpn = true; this.manualT = 0; this.contactT = 0; this.look = null;
     // explosion helpers: flash lights (always in the scene so shaders never recompile), shells, flying debris, lingering fires
     this.flashes = [];
     for (let i = 0; i < 3; i++) { const L = new THREE.PointLight(0xffa860, 0, 0, 2); scene.add(L); this.flashes.push({ L, t: 9, peak: 0, dur: 1 }); }
@@ -169,7 +181,7 @@ export class Combat {
     for (const m of this.missiles) this.scene.remove(m.mesh);
     for (const b of this.bombs) this.scene.remove(b.mesh);
     this.enemies = []; this.missiles = []; this.bombs = []; this.bullets = []; this.flares = [];
-    this.sel = null; this.kills = 0; this.done = false; this.fire.n = 0; this.smoke.n = 0;
+    this.sel = null; this.kills = 0; this.done = false; this.fire.n = 0; this.smoke.n = 0; this.cmap.clear(); this.neutral = [];
     this.debris = []; this.burners = []; this.shakes = [];
     for (const f of this.flashes) { f.t = 9; f.L.intensity = 0; }
     for (const s of this.shells) { s.t = 9; s.m.visible = false; }
@@ -387,12 +399,62 @@ export class Combat {
     const i = order.indexOf(this.wpn); this.wpn = order[(i + 1) % order.length]; this.locked = false; this.lockT = 0;
     this.fx.msg('Selected ' + ({ ir: 'IR missile', radar: 'radar missile', agm: 'air-to-ground missile' })[this.wpn]);
   }
-  cycleTarget() {
-    const pl = this.player, fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(pl.q);
-    const list = this.enemies.filter(e => e.alive).map(e => ({ e, a: fwd.angleTo(e.pos.clone().sub(pl.pos)), d: e.pos.distanceTo(pl.pos) })).filter(o => o.d < 80000).sort((a, b) => a.a - b.a);
+  cycleTarget() { // T: step through contacts in order of angle from where you are looking (hostiles first)
+    const pl = this.player, fwd = this.lookDir();
+    const list = this.allContacts().map(e => ({ e, a: fwd.angleTo(e.pos.clone().sub(pl.pos)) + (e.hostile ? 0 : 0.5), d: e.pos.distanceTo(pl.pos) })).filter(o => o.d < this.radarRange * 1.2).sort((a, b) => a.a - b.a).slice(0, 12);
     if (!list.length) { this.sel = null; return; }
     const i = list.findIndex(o => o.e === this.sel);
-    this.sel = list[(i + 1) % list.length].e; this.locked = false; this.lockT = 0;
+    this.sel = list[(i + 1) % list.length].e; this.locked = false; this.lockT = 0; this.manualT = 6;
+  }
+
+  // ---- sensors: everything you can track and shoot. Bandits and mission targets (hostile), and also air traffic,
+  // ships, road vehicles and trains (neutral). Each neutral source gets a stable Contact wrapper.
+  lookDir() { return (this.look || new THREE.Vector3(0, 0, -1).applyQuaternion(this.player.q)).clone().normalize(); }
+  allContacts() { return this.enemies.filter(e => e.alive).map(e => (e.hostile = true, e)).concat(this.neutral); }
+  refreshContacts() {
+    const pl = this.player, seen = new Set(), out = [], R = this.radarRange;
+    const get = (src, make) => { let c = this.cmap.get(src); if (!c) { c = make(); this.cmap.set(src, c); } seen.add(src); if (c.alive) out.push(c); return c; };
+    for (const t of W.allTraffic()) if (!t.dead && t.pos.distanceTo(pl.pos) < R) get(t, () => new Contact(this, 'air', (t.spec && t.spec.name) || 'Aircraft', t.model ? Math.max(8, t.model.radius * 0.6) : 15, 60,
+      c => c.pos.copy(t.pos), c => c.vel.copy(t.vel), c => { t.dead = true; this.explosion(c.pos.clone(), 1.6); }));
+    const enemyShips = new Set(this.enemies.map(e => e.ship).filter(Boolean));
+    for (const s of W.allShips()) if (!enemyShips.has(s) && Math.hypot(s.g.position.x - pl.pos.x, s.g.position.z - pl.pos.z) < R) get(s, () => new Contact(this, 'ship', (SHIP_NAMES[s.type] || 'Ship'), s.L * 0.45, 40 + s.L * 1.2,
+      c => c.pos.set(s.g.position.x, s.g.position.y + s.H * 0.4, s.g.position.z), c => c.vel.set(-Math.sin(s.hdg) * s.sp, 0, -Math.cos(s.hdg) * s.sp), c => { this.explosion(c.pos.clone(), 3); setTimeout(() => W.removeShip(s), 2500); }));
+    const gv = W.groundVehicles ? W.groundVehicles(pl.pos, Math.min(R, 15000)) : [];
+    gv.sort((a, b) => Math.hypot(a.wx - pl.pos.x, a.wz - pl.pos.z) - Math.hypot(b.wx - pl.pos.x, b.wz - pl.pos.z));
+    for (const v of gv.slice(0, 350)) get(v, () => new Contact(this, 'ground', W.vehicleName(v), v.n ? 12 : 3.5, v.n ? 80 : 12,
+      c => c.pos.set(v.wx, v.wy, v.wz), c => c.vel.set(v.vx || 0, 0, v.vz || 0), c => { W.hitVehicle(v, 999); this.explosion(c.pos.clone(), v.n ? 1.6 : 0.9); }));
+    for (const [src, c] of this.cmap) if (!seen.has(src) && c !== this.sel) this.cmap.delete(src);
+    this.neutral = out;
+  }
+  // Pick the target you are looking at: the contact closest to the view direction, bandits preferred, with hysteresis.
+  autoTarget(dt) {
+    const pl = this.player, fwd = this.lookDir();
+    this.manualT = Math.max(0, (this.manualT || 0) - dt);
+    const score = e => {
+      const to = e.pos.clone().sub(pl.pos), d = to.length(), a = fwd.angleTo(to) / D2R;
+      if (d > this.radarRange || d < 30) return Infinity;
+      const lim = e.hostile ? 70 : 14; if (a > lim) return Infinity;
+      return a + (e.hostile ? 0 : 10) + d / 4000;
+    };
+    if (this.manualT > 0 && this.sel && this.sel.alive) return;
+    let best = null, bs = Infinity;
+    for (const e of this.allContacts()) { const s = score(e); if (s < bs) { bs = s; best = e; } }
+    const cur = this.sel && this.sel.alive ? score(this.sel) : Infinity;
+    if (best && best !== this.sel && bs < cur - 4) { this.sel = best; this.lockT = 0; this.locked = false; }
+    else if (!best && cur === Infinity && !(this.sel && this.sel.designated)) this.sel = null;
+  }
+  // U: designate exactly what is under the view centre: the nearest contact within 6°, else that point on the ground.
+  designate() {
+    const pl = this.player, fwd = this.lookDir();
+    let best = null, ba = 6;
+    for (const e of this.allContacts()) { const a = fwd.angleTo(e.pos.clone().sub(pl.pos)) / D2R; if (a < ba && e.pos.distanceTo(pl.pos) < this.radarRange) { ba = a; best = e; } }
+    if (!best) {
+      const p = pl.pos.clone(), step = fwd.clone().multiplyScalar(25);
+      for (let i = 0; i < 1200; i++) { p.add(step); if (p.y < W.heightLocal(p.x, p.z)) { p.y = W.heightLocal(p.x, p.z) + 1; best = new Contact(this, 'ground', 'Ground point', 10, 1e9, c => {}, c => c.vel.set(0, 0, 0), () => {}); best.pos.copy(p); best.designated = true; break; } if (p.y < -100) break; }
+    }
+    if (!best) { this.fx.msg('Nothing to designate'); return; }
+    this.sel = best; this.lockT = 0; this.locked = false; this.manualT = 30;
+    this.fx.msg('Designated: ' + best.name + ' ' + (best.pos.distanceTo(pl.pos) / 1852).toFixed(1) + ' nm');
   }
 
   // ---- mission setup
@@ -443,11 +505,12 @@ export class Combat {
     let tn = 0;
     const tp = this.tracerPos, tc = this.tracerCol;
     const targets = this.enemies.filter(e => e.alive);
+    const hitList = targets.concat(this.neutral.filter(c => c.alive && c.pos.distanceTo(pl.pos) < 4000));
     for (const b of this.bullets) {
       const p0 = b.p.clone();
       b.v.y -= G * dt; b.p.addScaledVector(b.v, dt); b.life += dt;
       if (b.life > 3.5) { b.dead = true; continue; }
-      const list = b.owner === 'player' ? targets : [pl];
+      const list = b.owner === 'player' ? hitList : [pl];
       for (const t of list) {
         const tpos = t === pl ? pl.pos : t.pos, rad = t === pl ? Math.max(4, pl.model.radius * 0.55) : t.radius;
         if (Math.abs(tpos.x - b.p.x) > 400 || Math.abs(tpos.z - b.p.z) > 400) continue;
@@ -489,14 +552,26 @@ export class Combat {
     // enemies
     for (const e of this.enemies) if (e.alive || e.dying) e.update(dt, pl, now);
     // targeting / lock
+    // sensors: refresh the contact list a few times a second, keep positions current every frame
+    this.contactT -= dt;
+    if (this.contactT <= 0) { this.contactT = 0.25; if (this.radarOn) this.refreshContacts(); else { this.neutral = []; } }
+    for (const c of this.neutral) c.refresh();
+    if (this.sel && this.sel.refresh) this.sel.refresh();
     if (this.sel && !this.sel.alive) this.sel = null;
-    if (!this.sel && targets.length) this.cycleTarget();
+    if (this.radarOn) this.autoTarget(dt);
     this.locked = false;
     if (this.sel) {
       const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(pl.q), to = this.sel.pos.clone().sub(pl.pos), d = to.length(), ang = fwd.angleTo(to) / D2R;
       const air = this.sel.kind === 'air';
-      const ok = this.wpn === 'ir' ? air && d < 10000 && ang < 22 : this.wpn === 'radar' ? air && d < 60000 && ang < 60 : !air && d < 16000 && ang < 32;
-      if (ok && this.ammo[this.wpn] > 0) { this.lockT += dt; this.locked = this.lockT > (this.wpn === 'radar' ? 1.2 : 0.8); } else this.lockT = 0;
+      // automatic weapon choice: air-to-air for aircraft, air-to-ground for anything on the ground or at sea
+      if (this.autoWpn) {
+        if (air && this.wpn === 'agm') { const w = this.ammo.radar > 0 && d > 9000 ? 'radar' : this.ammo.ir > 0 ? 'ir' : this.ammo.radar > 0 ? 'radar' : null; if (w) { this.wpn = w; this.lockT = 0; } }
+        else if (air && this.wpn === 'ir' && d > 14000 && this.ammo.radar > 0) { this.wpn = 'radar'; this.lockT = 0; }
+        else if (air && this.wpn === 'radar' && d < 7000 && this.ammo.ir > 0) { this.wpn = 'ir'; this.lockT = 0; }
+        else if (!air && this.wpn !== 'agm' && this.ammo.agm > 0) { this.wpn = 'agm'; this.lockT = 0; }
+      }
+      const ok = this.wpn === 'ir' ? air && d < 14000 && ang < 35 : this.wpn === 'radar' ? air && d < 90000 && ang < 70 : !air && d < 28000 && ang < 50;
+      if (ok && this.ammo[this.wpn] > 0) { this.lockT += dt; this.locked = this.lockT > (this.wpn === 'radar' ? 0.6 : 0.4); } else this.lockT = Math.max(0, this.lockT - dt * 2);
       this.selDist = d; this.selAng = ang;
     }
     // mission complete
@@ -508,6 +583,7 @@ export class Combat {
   }
   splash(p, radius, dmg) {
     for (const e of this.enemies) if (e.alive) { const d = e.pos.distanceTo(p); if (d < radius) e.damage(dmg * (1 - d / radius), 'bomb'); }
+    for (const e of this.neutral) if (e.alive) { const d = e.pos.distanceTo(p); if (d < radius + e.radius) e.damage(dmg * (1 - Math.min(1, d / (radius + e.radius))), 'bomb'); }
     if (this.player && this.player.pos.distanceTo(p) < radius * 0.6 && !this.fx.invuln) { this.player.hp -= 40; this.player.killer = 'Caught in own bomb blast'; }
   }
   updateMissile(m, dt) {
@@ -550,6 +626,7 @@ export class Combat {
         m.alive = false; this.explosion(tgtPos.clone().lerp(m.p, 0.5), 1.4);
         if (m.target === pl) { if (!this.fx.invuln) { pl.hp -= s.dmg * (0.6 + Math.random() * 0.5); pl.killer = 'Shot down by ' + (m.type === 'sam' ? 'a surface-to-air missile' : 'an air-to-air missile'); } }
         else if (m.target && m.target.damage) m.target.damage(s.dmg * (1 - dmin / s.fuse * 0.4), 'missile');
+        if (m.type === 'agm' && m.target !== pl) { this.splash(tgtPos, 35, 110); if (W.blast) W.blast(tgtPos, 25); }
         return;
       }
       if (m.decoy && dmin < 15) { m.alive = false; this.explosion(m.p, 0.6); return; }

@@ -294,26 +294,35 @@ export class Hud {
   targets(c, s, Wd, Hd) {
     const cs = s.combat, cam = s.camera, pl = s.plane;
     c.save(); c.lineWidth = 1.6; c.font = F(12);
-    for (const e of cs.enemies) {
+    const list = cs.allContacts ? cs.allContacts() : cs.enemies.filter(e => e.alive);
+    const colOf = e => e.hostile ? 'rgba(255,120,100,0.9)' : e.kind === 'air' ? 'rgba(120,220,255,0.85)' : e.kind === 'ship' ? 'rgba(140,190,255,0.8)' : 'rgba(210,210,190,0.75)';
+    for (const e of list) {
       if (!e.alive) continue;
+      const d = e.pos.distanceTo(pl.pos), sel = e === cs.sel;
+      if (!sel && !e.hostile && d > (e.kind === 'ground' ? 5000 : 25000)) continue;
       const sp = this.project(e.pos, cam, Wd, Hd);
-      const d = e.pos.distanceTo(pl.pos);
-      const sel = e === cs.sel;
-      c.strokeStyle = c.fillStyle = sel ? (cs.locked ? RED : AMBER) : 'rgba(255,120,100,0.85)';
+      c.strokeStyle = c.fillStyle = sel ? (cs.locked ? RED : AMBER) : colOf(e);
       if (sp.z < 1 && sp.x > 0 && sp.x < Wd && sp.y > 0 && sp.y < Hd) {
-        const r = sel ? 18 : 10;
+        const r = sel ? 18 : e.hostile ? 10 : 6;
         if (sel && cs.locked) { c.beginPath(); c.moveTo(sp.x, sp.y - r * 1.4); c.lineTo(sp.x + r * 1.4, sp.y); c.lineTo(sp.x, sp.y + r * 1.4); c.lineTo(sp.x - r * 1.4, sp.y); c.closePath(); c.stroke(); }
-        c.strokeRect(sp.x - r, sp.y - r, r * 2, r * 2);
-        if (sel || d < 8000) { c.textAlign = 'left'; c.fillText(`${e.name} ${(d / 1852).toFixed(1)}`, sp.x + r + 4, sp.y - r + 10); }
+        if (sel && !cs.locked && cs.lockT > 0) { const k = Math.min(1, cs.lockT / (cs.wpn === 'radar' ? 0.6 : 0.4)); c.beginPath(); c.arc(sp.x, sp.y, r * 2.6 - k * r * 1.2, 0, Math.PI * 2); c.stroke(); }
+        if (e.hostile || sel) c.strokeRect(sp.x - r, sp.y - r, r * 2, r * 2);
+        else { c.beginPath(); c.moveTo(sp.x, sp.y - r); c.lineTo(sp.x + r, sp.y); c.lineTo(sp.x, sp.y + r); c.lineTo(sp.x - r, sp.y); c.closePath(); c.stroke(); }
+        if (sel || (e.hostile && d < 8000) || (!e.hostile && d < 2500)) { c.textAlign = 'left'; c.fillText(`${e.name} ${(d / 1852).toFixed(1)}`, sp.x + r + 4, sp.y - r + 10); }
+        // gun lead (LCOS): where to put the nose for the bullets to meet the target
+        if (sel && e.kind === 'air' && d < 2500 && pl.spec.weapons && pl.spec.weapons.gun) {
+          const bv = pl.spec.weapons.gun.vel || 1000, tof = d / (bv + Math.max(0, pl.vel.clone().sub(e.vel || pl.vel).dot(e.pos.clone().sub(pl.pos).normalize()) * 0));
+          const lead = e.pos.clone().addScaledVector(e.vel || pl.vel, tof).addScaledVector(pl.vel, -tof).add(new THREE.Vector3(0, 4.9 * tof * tof, 0));
+          const lp = this.project(lead, cam, Wd, Hd);
+          if (lp.z < 1) { c.strokeStyle = GREEN; c.beginPath(); c.arc(lp.x, lp.y, 12, 0, Math.PI * 2); c.moveTo(lp.x - 3, lp.y); c.lineTo(lp.x + 3, lp.y); c.stroke(); c.fillStyle = GREEN; c.textAlign = 'center'; c.fillText('GUN', lp.x, lp.y + 26); }
+        }
       } else if (sel) {
-        // arrow toward off-screen target
         let dx = sp.x - Wd / 2, dy = sp.y - Hd / 2; if (sp.z >= 1) { dx = -dx; dy = -dy; }
         const a = Math.atan2(dy, dx), r = Math.min(Wd, Hd) * 0.3;
         c.save(); c.translate(Wd / 2 + Math.cos(a) * r, Hd / 2 + Math.sin(a) * r); c.rotate(a);
         c.beginPath(); c.moveTo(14, 0); c.lineTo(-8, -9); c.lineTo(-8, 9); c.closePath(); c.fill(); c.restore();
       }
     }
-    // incoming missiles
     for (const m of cs.missiles) {
       if (m.target !== pl) continue;
       const sp = this.project(m.p, cam, Wd, Hd);
@@ -321,9 +330,78 @@ export class Hud {
     }
     if (cs.sel && cs.lockT > 0 && !cs.locked) { c.fillStyle = AMBER; c.textAlign = 'center'; c.font = F(14, 600); c.fillText('LOCKING…', Wd / 2, Hd / 2 + 80); }
     if (cs.locked) { c.fillStyle = RED; c.textAlign = 'center'; c.font = F(14, 700); c.fillText(cs.wpn === 'ir' ? 'IR LOCK — SHOOT' : cs.wpn === 'radar' ? 'RADAR LOCK — SHOOT' : 'TGT LOCK — SHOOT', Wd / 2, Hd / 2 + 80); }
+    if (cs.sel) this.targetInfo(c, s, Wd, Hd);
+    this.radarScope(c, s, list, Wd, Hd);
+    this.rwr(c, s, Wd, Hd);
+    if (this.pip) this.pipFrame(c, s);
     c.restore();
   }
-
+  // selected target data block: name, range, closure, altitude, aspect, weapon and lock state
+  targetInfo(c, s, Wd, Hd) {
+    const cs = s.combat, pl = s.plane, e = cs.sel, to = e.pos.clone().sub(pl.pos), d = to.length();
+    const vc = -to.clone().normalize().dot((e.vel || new THREE.Vector3()).clone().sub(pl.vel));
+    const asp = e.vel && e.vel.lengthSq() > 4 ? Math.round(e.vel.clone().normalize().angleTo(to.clone().negate().normalize()) / D2R) : null;
+    const w = 212, h = 108, x = Wd - w - 16, y = 120 + (this.pip ? this.pip.h + 10 : 0);
+    c.fillStyle = BOX; c.fillRect(x, y, w, h); c.strokeStyle = HAIRL; c.lineWidth = 1; c.strokeRect(x + 0.5, y + 0.5, w, h);
+    c.fillStyle = e.hostile ? RED : WHITE; c.font = B(14, 700); c.textAlign = 'left'; c.fillText((e.hostile ? 'BANDIT · ' : '') + e.name, x + 10, y + 20);
+    c.font = F(12); c.fillStyle = WHITE;
+    c.fillText(`RNG  ${(d / 1852).toFixed(1)} NM`, x + 10, y + 40);
+    c.fillText(`VC   ${Math.round(vc / KT)} KT`, x + 112, y + 40);
+    c.fillText(`ALT  ${Math.round(e.pos.y / FT)} FT`, x + 10, y + 58);
+    if (asp != null) c.fillText(`ASP  ${asp}°`, x + 112, y + 58);
+    c.fillStyle = cs.locked ? RED : AMBER; c.fillText(`${({ ir: 'AIM-9 IR', radar: 'AIM-120', agm: 'AGM' })[cs.wpn]} ${cs.locked ? 'LOCKED' : cs.lockT > 0 ? 'LOCKING' : 'NO LOCK'}`, x + 10, y + 80);
+    c.fillStyle = DIM; c.fillText(e.designated ? 'DESIGNATED (U)' : cs.manualT > 0 ? 'MANUAL (T)' : 'AUTO TRACK', x + 10, y + 98);
+  }
+  // Radar scope (plan position): heading-up, range ring, contacts coloured by type, the locked one in red.
+  radarScope(c, s, list, Wd, Hd) {
+    const cs = s.combat, pl = s.plane, R = cs.radarRange, sz = 150, cx = 16 + sz / 2, cy = 40 + sz / 2;
+    c.save(); c.fillStyle = 'rgba(4,12,6,0.82)'; c.beginPath(); c.arc(cx, cy, sz / 2, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = 'rgba(120,255,140,0.35)'; c.lineWidth = 1; for (const k of [0.33, 0.66, 1]) { c.beginPath(); c.arc(cx, cy, sz / 2 * k, 0, Math.PI * 2); c.stroke(); }
+    c.beginPath(); c.moveTo(cx, cy - sz / 2); c.lineTo(cx, cy + sz / 2); c.moveTo(cx - sz / 2, cy); c.lineTo(cx + sz / 2, cy); c.stroke();
+    c.fillStyle = 'rgba(160,255,170,0.9)'; c.font = F(10, 600); c.textAlign = 'left';
+    c.fillText(cs.radarOn ? `RDR ${Math.round(R / 1852)} NM` : 'RDR STBY', cx - sz / 2, cy - sz / 2 - 4);
+    if (cs.radarOn) {
+      const hdg = Math.atan2(-new THREE.Vector3(0, 0, -1).applyQuaternion(pl.q).x, -new THREE.Vector3(0, 0, -1).applyQuaternion(pl.q).z);
+      const sweep = (performance.now() / 1000 * 2) % (Math.PI * 2);
+      c.strokeStyle = 'rgba(120,255,140,0.5)'; c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + Math.sin(sweep) * sz / 2, cy - Math.cos(sweep) * sz / 2); c.stroke();
+      for (const e of list) {
+        if (!e.alive) continue;
+        const dx = e.pos.x - pl.pos.x, dz = e.pos.z - pl.pos.z, d = Math.hypot(dx, dz); if (d > R) continue;
+        if (!e.hostile && e.kind === 'ground' && e !== cs.sel) continue; // the scope shows air and sea; ground traffic only when selected
+        const b = Math.atan2(-dx, -dz) - hdg, r = d / R * sz / 2, x = cx - Math.sin(b) * r, y = cy - Math.cos(b) * r;
+        c.fillStyle = e === cs.sel ? (cs.locked ? '#ff4a3a' : '#ffc14d') : e.hostile ? '#ff7a5c' : e.kind === 'air' ? '#78dcff' : '#8cbcff';
+        if (e.kind === 'air') { c.fillRect(x - 2.5, y - 2.5, 5, 5); const v = e.vel; if (v) { const vb = Math.atan2(-v.x, -v.z) - hdg; c.strokeStyle = c.fillStyle; c.beginPath(); c.moveTo(x, y); c.lineTo(x - Math.sin(vb) * 8, y - Math.cos(vb) * 8); c.stroke(); } }
+        else { c.beginPath(); c.arc(x, y, e.kind === 'ship' ? 3.5 : 2.5, 0, Math.PI * 2); c.fill(); }
+        if (e === cs.sel) { c.strokeStyle = c.fillStyle; c.strokeRect(x - 5, y - 5, 10, 10); }
+      }
+    }
+    c.fillStyle = '#e8ecf2'; c.beginPath(); c.moveTo(cx, cy - 5); c.lineTo(cx + 4, cy + 4); c.lineTo(cx - 4, cy + 4); c.closePath(); c.fill();
+    c.restore();
+  }
+  // Radar warning receiver: threats around you (enemy fighters, SAM and radar sites, warships), missiles flashing.
+  rwr(c, s, Wd, Hd) {
+    const cs = s.combat, pl = s.plane, sz = 104, cx = Wd - 16 - sz / 2 - (this.pip ? this.pip.w + 12 : 0), cy = 70 + sz / 2;
+    const threats = cs.enemies.filter(e => e.alive && (e.kind === 'air' || e.type === 'sam' || e.type === 'radar' || e.type === 'aaa' || e.kind === 'ship') && e.pos.distanceTo(pl.pos) < 60000);
+    const msl = cs.missiles.filter(m => m.target === pl);
+    if (!threats.length && !msl.length) return;
+    c.save(); c.fillStyle = 'rgba(6,10,8,0.8)'; c.beginPath(); c.arc(cx, cy, sz / 2, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = 'rgba(120,255,140,0.35)'; c.beginPath(); c.arc(cx, cy, sz / 4, 0, Math.PI * 2); c.stroke();
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(pl.q), hdg = Math.atan2(-fwd.x, -fwd.z);
+    const put = (p, txt, col, inner) => { const b = Math.atan2(-(p.x - pl.pos.x), -(p.z - pl.pos.z)) - hdg, r = inner ? sz / 5 : sz / 2.6; const x = cx - Math.sin(b) * r, y = cy - Math.cos(b) * r; c.fillStyle = col; c.font = F(11, 700); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(txt, x, y); };
+    for (const e of threats) put(e.pos, e.kind === 'air' ? (e.spec && /27/.test(e.spec.id) ? '29' : 'F') : e.type === 'sam' ? 'SA' : e.type === 'aaa' ? 'A' : e.kind === 'ship' ? 'N' : 'S', e.pos.distanceTo(pl.pos) < 15000 ? '#ffc14d' : '#a4eaa5', e.pos.distanceTo(pl.pos) < 15000);
+    if (msl.length && (performance.now() % 400) < 220) for (const m of msl) put(m.p, 'M', '#ff4a3a', true);
+    c.fillStyle = '#a4eaa5'; c.font = F(9, 600); c.textAlign = 'center'; c.fillText('RWR', cx, cy + sz / 2 + 10);
+    c.restore();
+  }
+  pipFrame(c, s) {
+    const p = this.pip; c.save();
+    c.strokeStyle = 'rgba(255,255,255,0.6)'; c.lineWidth = 1.5; c.strokeRect(p.x + 0.5, p.y + 0.5, p.w, p.h);
+    c.strokeStyle = s.combat.locked ? RED : GREEN; const cx = p.x + p.w / 2, cy = p.y + p.h / 2;
+    c.beginPath(); c.moveTo(cx - 14, cy); c.lineTo(cx - 5, cy); c.moveTo(cx + 5, cy); c.lineTo(cx + 14, cy); c.moveTo(cx, cy - 14); c.lineTo(cx, cy - 5); c.moveTo(cx, cy + 5); c.lineTo(cx, cy + 14); c.stroke();
+    c.fillStyle = 'rgba(0,0,0,0.55)'; c.fillRect(p.x, p.y + p.h - 20, p.w, 20); c.fillStyle = WHITE; c.font = F(11, 600); c.textAlign = 'left';
+    c.fillText(`TGT CAM · ${p.name} · ${(p.d / 1852).toFixed(1)} NM`, p.x + 8, p.y + p.h - 6);
+    c.restore();
+  }
   // ---------------- instrument panel ----------------
   // Draw the same panel into another canvas (the 3D cockpit's panel texture).
   drawPanelTo(cv, s) {

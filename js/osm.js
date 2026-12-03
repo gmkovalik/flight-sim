@@ -3,16 +3,16 @@
 // Only functions touch the imports from world.js (the two modules import each other).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { carGeometry } from './models.js';
+import { carGeometries, CAR_TYPES, trainGeometries } from './models.js';
 import { origin, toLocal, lon2tx, lat2ty, ty2lat, tx2lon, heightAt, groundInfo, loadElev, env, runwaysNear } from './world.js';
 
 const D2R = Math.PI / 180, MPD = 6378137 * D2R, BZ = 15;
 const wrapLon = l => ((l + 540) % 360 + 360) % 360 - 180;
 const hash = s => { let h = 2166136261; s = String(s); for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; };
-const OVERPASS = ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter'];
+const OVERPASS = ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 
 const bTiles = new Map();
-let scene, bGroup, carMesh, cars = [], osmActive = 0, osmNext = 0, osmFail = 0, carDensity = 1, fx = null;
+let scene, bGroup, cars = [], osmActive = 0, osmNext = 0, osmFail = 0, carDensity = 1, fx = null;
 export function setFx(f) { fx = f; }
 export function setCarDensity(n) { carDensity = n; }
 
@@ -95,14 +95,17 @@ function bldHeight(t, r) {
   if (t.height) { const h = parseFloat(t.height); if (h > 0) return h; }
   if (t['building:levels']) { const l = parseFloat(t['building:levels']); if (l > 0) return l * 3.1 + 1.2; }
   const b = t.building;
-  if (b === 'house' || b === 'detached' || b === 'semidetached_house' || b === 'bungalow' || b === 'terrace') return 5.5 + r * 2.5;
-  if (b === 'garage' || b === 'shed' || b === 'garages' || b === 'roof' || b === 'hut' || b === 'carport') return 2.8 + r;
-  if (b === 'apartments') return 12 + r * 14;
-  if (b === 'commercial' || b === 'office' || b === 'retail') return 10 + r * 20;
-  if (b === 'industrial' || b === 'warehouse') return 8 + r * 5;
-  if (b === 'hangar' || t.aeroway === 'hangar') return 12 + r * 8;
-  if (b === 'church' || b === 'cathedral') return 16 + r * 14;
-  return 5 + r * 6;
+  // no height in the data: a typical value for the building type and footprint (r = footprint area in m², not random)
+  const a = r || 150;
+  if (b === 'house' || b === 'detached' || b === 'semidetached_house' || b === 'bungalow' || b === 'terrace') return b === 'bungalow' ? 4.5 : a > 160 ? 7.5 : 6.5;
+  if (b === 'garage' || b === 'shed' || b === 'garages' || b === 'roof' || b === 'hut' || b === 'carport') return 3;
+  if (b === 'apartments' || b === 'residential') return a > 1500 ? 18 : a > 500 ? 13 : 9;
+  if (b === 'commercial' || b === 'office' || b === 'retail' || b === 'hotel') return a > 3000 ? 14 : a > 800 ? 11 : 8;
+  if (b === 'industrial' || b === 'warehouse') return a > 5000 ? 12 : 9;
+  if (b === 'hangar' || t.aeroway === 'hangar') return a > 4000 ? 20 : 14;
+  if (b === 'church' || b === 'cathedral') return a > 1500 ? 26 : 16;
+  if (b === 'school' || b === 'university' || b === 'hospital' || b === 'civic' || b === 'public') return a > 3000 ? 14 : 10;
+  return a < 60 ? 3.5 : a < 250 ? 6 : a < 1200 ? 9 : 12;
 }
 function styleOf(t, h, r) {
   const b = t.building || '';
@@ -170,24 +173,29 @@ function addBuilding(t, el, pts, tg, Wl, Rf, Dr, ctx) {
   let rad = 0; for (const p of pts) rad = Math.max(rad, Math.hypot(p[0] - cx, p[1] - cz));
   if (rad > 450 || rad < 1.2) return;
   const r = hash(el.id), hangar = tg.building === 'hangar' || tg.aeroway === 'hangar';
-  let h = Math.min(600, bldHeight(tg, r));
+  let h = Math.min(600, bldHeight(tg, Math.abs(area2(pts)) / 2));
   const g = ctx.geo(cx, cz), base = heightAt(g.lat, g.lon);
-  const minH = parseFloat(tg.min_height) || 0;
-  const style = styleOf(tg, h, r);
+  const minH = parseFloat(tg.min_height) || (parseFloat(tg['building:min_level']) || 0) * 3.1;
+  if (tg['building:levels'] && tg['building:min_level'] && !tg.height) h += minH; // levels count from the ground
+  const style = styleOf(tg, h, hash(el.id + 's') * 0.5 + 0.5);
   const areaM = Math.abs(area2(pts)) / 2, ob = pts.length <= 12 ? obb(pts) : null;
   const rect = ob && areaM / ob.ar > 0.84;
   // roof shape
   let shape = tg['roof:shape'] || '';
   if (!shape) {
     if (hangar && rect) shape = 'round';
-    else if (HOUSE.test(tg.building || '') && rect && areaM < 450 && h < 14) shape = r < 0.55 ? 'gabled' : 'hipped';
+    else if (HOUSE.test(tg.building || '') && rect && areaM < 450 && h < 14) shape = (ob.L / ob.W > 1.35) ? 'gabled' : 'hipped';
     else if (HOUSE.test(tg.building || '') && areaM < 250 && pts.length <= 8) shape = 'pyramidal';
     else shape = 'flat';
   }
-  if (shape !== 'flat' && !ob) shape = 'flat';
-  const roofH = shape === 'flat' ? 0 : parseFloat(tg['roof:height']) || Math.min(shape === 'round' ? ob.W * 0.22 : 5, ob.W * (shape === 'round' ? 0.22 : 0.38));
+  if (shape === 'dome' || shape === 'onion' || shape === 'cone') shape = 'pyramidal';
+  if (shape === 'skillion') shape = 'flat'; else if (/gambrel|mansard|half-hipped|saltbox/.test(shape)) shape = 'hipped';
+  if ((shape === 'gabled' || shape === 'hipped' || shape === 'round') && !ob) shape = pts.length <= 16 ? 'pyramidal' : 'flat';
+  if (shape !== 'flat' && shape !== 'pyramidal' && shape !== 'gabled' && shape !== 'hipped' && shape !== 'round') shape = 'flat';
+  const obW = ob ? ob.W : rad * 1.4;
+  const roofH = shape === 'flat' ? 0 : parseFloat(tg['roof:height']) || Math.min(shape === 'round' ? obW * 0.22 : 5, obW * (shape === 'round' ? 0.22 : tg['roof:shape'] === 'dome' ? 0.5 : 0.38));
   const eave = (tg.height && shape !== 'flat') ? Math.max(2.5, h - roofH) : h;
-  const y0 = base - 2 + minH, y1 = base + eave, top = y1 + roofH;
+  const y0 = minH > 0 ? base + minH : base - 2, y1 = base + eave, top = y1 + roofH;
   const palette = WALLS[style];
   const bc = tg['building:colour'];
   col.set(bc && /^#?[0-9a-f]{6}$/i.test(bc) ? (bc[0] === '#' ? bc : '#' + bc) : palette[Math.floor(hash(el.id + 'w') * palette.length)]);
@@ -214,7 +222,7 @@ function addBuilding(t, el, pts, tg, Wl, Rf, Dr, ctx) {
         Rf.tri([a[0], y1, a[1]], [b[0], y1, b[1]], [b[0], y1 + 0.9, b[1]], pc, o); Rf.tri([a[0], y1, a[1]], [b[0], y1 + 0.9, b[1]], [a[0], y1 + 0.9, a[1]], pc, o);
       }
     }
-    if (areaM > 500 && style !== 0) {
+    if (false) { // (no invented rooftop plant: only what the map has)
       const n = Math.min(5, Math.floor(areaM / 600) + 1), hc = new THREE.Color('#9da3a8');
       let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9; for (const p of pts) { minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); minz = Math.min(minz, p[1]); maxz = Math.max(maxz, p[1]); }
       for (let i = 0, tries = 0; i < n && tries < 20; tries++) {
@@ -223,7 +231,7 @@ function addBuilding(t, el, pts, tg, Wl, Rf, Dr, ctx) {
       }
     }
   } else {
-    const { ux, uz, L, W, cx: ox, cz: oz } = ob, o = 0.35;
+    const { ux, uz, L, W, cx: ox, cz: oz } = ob || { ux: 1, uz: 0, L: 1, W: 1, cx, cz }, o = 0.35;
     const P = (a, b, y) => [ox + a * ux - b * uz, y, oz + a * uz + b * ux];
     const hl = L / 2 + o, hw = W / 2 + o;
     if (shape === 'gabled' || shape === 'hipped') {
@@ -259,7 +267,7 @@ function addBuilding(t, el, pts, tg, Wl, Rf, Dr, ctx) {
           Rf.tri(P(e * L / 2, b1, y1), P(e * L / 2, b1, yB), P(e * L / 2, (b0 + b1) / 2, (yA + yB) / 2), wallCol, [e * ux, 0, e * uz]);
       }
     }
-    if (hangar) hangarDoor(Dr, ob, base, y1, ctx);
+    if (hangar && ob) hangarDoor(Dr, ob, base, y1, ctx);
   }
   t.blds.push({ x: cx, z: cz, r: rad, top, base, pts, ws, wn: Wl.count - ws, rs, rn: Rf.count - rs, alive: true, col: wallCol, hangar });
 }
@@ -366,10 +374,10 @@ function scatterTrees(t, els, ctx) {
 // ---------------- tiles ----------------
 async function fetchOSM(t) {
   const bb = `${t.s},${t.w},${t.n},${t.e}`;
-  const q = `[out:json][timeout:40];(way["building"](${bb});way["aeroway"="hangar"](${bb});way["highway"~"^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|motorway_link|trunk_link|primary_link)$"](${bb}););out geom qt;` +
+  const q = `[out:json][timeout:40];(way["building"](${bb});way["building:part"](${bb});relation["building"](${bb});relation["building:part"](${bb});way["aeroway"="hangar"](${bb});way["railway"~"^(rail|light_rail|tram)$"]["tunnel"!="yes"]["service"!~"."](${bb});way["highway"~"^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|motorway_link|trunk_link|primary_link)$"](${bb}););out geom qt;` +
     `(way["landuse"~"^(forest|residential)$"](${bb});way["natural"~"^(wood|tree_row|scrub)$"](${bb});way["leisure"~"^(park|garden)$"](${bb});node["natural"="tree"](${bb}););out geom qt;`;
   // cached responses make revisited areas appear instantly and spare the public servers
-  const key = 'https://osm-cache.local/v1?' + encodeURIComponent(bb);
+  const key = 'https://osm-cache.local/v4?' + encodeURIComponent(bb);
   let cache = null;
   try { cache = await caches.open('fs-osm'); const hit = await cache.match(key); if (hit) return hit.json(); } catch (e) { cache = null; }
   const url = OVERPASS[osmFail % OVERPASS.length];
@@ -379,8 +387,10 @@ async function fetchOSM(t) {
   finally { clearTimeout(to); }
   if (!r.ok) { const e = new Error('overpass ' + r.status); e.status = r.status; throw e; }
   const txt = await r.text();
+  const js = JSON.parse(txt); // throws on an error page: never cache that
+  if (!js || !Array.isArray(js.elements) || (js.remark && /runtime error|timed out/i.test(js.remark))) { const e = new Error('overpass bad reply'); e.status = 502; throw e; }
   if (cache) cache.put(key, new Response(txt, { headers: { 'Content-Type': 'application/json' } })).catch(() => {});
-  return JSON.parse(txt);
+  return js;
 }
 async function loadBTile(t) {
   t.st = 1; osmActive++;
@@ -401,17 +411,57 @@ function buildBTile(t, els) {
   if (!atlas) { makeAtlas(); wallMat.map = atlas; bUni.uWin.value = winAtlas; wallMat.needsUpdate = true; doorMat = makeDoorMat(); }
   const ctx = tileCtx(t);
   const Wl = new Acc(true), Rf = new Acc(false), Dr = { p: [], n: [], uv: [] };
-  t.blds = []; t.roads = []; t.group = new THREE.Group();
+  t.blds = []; t.roads = []; t.rails = []; t.group = new THREE.Group();
   const seen = new Set();
+  const owned = g => { const c0 = g[0]; return !(c0.lat > t.n || c0.lat <= t.s || c0.lon < t.w || c0.lon >= t.e); }; // a building belongs to the tile holding its first node
+  const ringPts = g => { const pts = []; for (let i = 0; i < g.length - 1; i++) pts.push(ctx.local(g[i].lat, g[i].lon)); return pts; };
+  // Multipolygon relations: join the outer member ways into closed rings.
+  const rings = rel => {
+    const segs = (rel.members || []).filter(m => m.type === 'way' && m.role !== 'inner' && m.geometry && m.geometry.length > 1).map(m => m.geometry.slice());
+    const out = [], same = (a, b) => Math.abs(a.lat - b.lat) < 1e-9 && Math.abs(a.lon - b.lon) < 1e-9;
+    while (segs.length) {
+      let ring = segs.shift(), guard = 0;
+      while (!same(ring[0], ring[ring.length - 1]) && guard++ < 400) {
+        const end = ring[ring.length - 1], i = segs.findIndex(s => same(s[0], end) || same(s[s.length - 1], end));
+        if (i < 0) break;
+        const s = segs.splice(i, 1)[0]; ring = ring.concat(same(s[0], end) ? s.slice(1) : s.reverse().slice(1));
+      }
+      if (ring.length >= 4 && same(ring[0], ring[ring.length - 1])) out.push(ring);
+    }
+    return out;
+  };
+  // Collect every footprint first: building outlines, building:part pieces (the real 3D shape of complex buildings)
+  const outlines = [], parts = [];
+  for (const el of els) {
+    if (!el.tags || seen.has(el.type + el.id)) continue;
+    const tg = el.tags; if (!(tg.building || tg['building:part'] || tg.aeroway === 'hangar')) continue;
+    seen.add(el.type + el.id);
+    const geoms = el.type === 'way' ? (el.geometry && el.geometry.length >= 4 ? [el.geometry] : []) : el.type === 'relation' ? rings(el) : [];
+    geoms.forEach((g, k) => {
+      if (!owned(g)) return;
+      const pts = ringPts(g); if (pts.length < 3) return;
+      const rec = { el: k ? { id: el.id + '_' + k } : el, pts, tg };
+      if (tg['building:part'] && tg['building:part'] !== 'no') parts.push(rec);
+      else if (tg.building !== 'no' || tg.aeroway === 'hangar') outlines.push(rec);
+    });
+  }
+  // An outline that has parts inside it is drawn by its parts only (otherwise it would hide them in a box)
+  const pc = parts.map(p => { let x = 0, z = 0; for (const q of p.pts) { x += q[0]; z += q[1]; } return [x / p.pts.length, z / p.pts.length]; });
+  for (const o of outlines) {
+    let hasPart = false;
+    for (const c of pc) if (inPoly(c[0], c[1], o.pts)) { hasPart = true; break; }
+    if (!hasPart) addBuilding(t, o.el, o.pts, o.tg, Wl, Rf, Dr, ctx);
+  }
+  for (const p of parts) addBuilding(t, p.el, p.pts, p.tg.building ? p.tg : Object.assign({ building: 'yes' }, p.tg), Wl, Rf, Dr, ctx);
   for (const el of els) {
     if (el.type !== 'way' || !el.geometry || !el.tags) continue;
     const tg = el.tags;
-    if (tg.building || tg.aeroway === 'hangar') {
-      if (seen.has(el.id)) continue; seen.add(el.id);
-      const g = el.geometry; if (g.length < 4) continue;
-      const c0 = g[0]; if (c0.lat > t.n || c0.lat <= t.s || c0.lon < t.w || c0.lon >= t.e) continue; // owned by the tile holding its first node
-      const pts = []; for (let i = 0; i < g.length - 1; i++) pts.push(ctx.local(g[i].lat, g[i].lon));
-      addBuilding(t, el, pts, tg, Wl, Rf, Dr, ctx);
+    if (tg.building || tg['building:part'] || tg.aeroway === 'hangar') continue;
+    if (tg.railway) {
+      const g = el.geometry; if (g.length < 2) continue;
+      const pts = g.map(n => ctx.local(n.lat, n.lon)), hs = g.map(n => heightAt(n.lat, n.lon) + (tg.bridge === 'yes' ? 6 : 0));
+      const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+      t.rails.push({ pts, hs, cum, len: cum[cum.length - 1], tram: tg.railway !== 'rail' });
     } else if (tg.highway) {
       const g = el.geometry; if (g.length < 2) continue;
       const pts = g.map(n => ctx.local(n.lat, n.lon)), hs = g.map(n => heightAt(n.lat, n.lon));
@@ -435,49 +485,98 @@ function placeBTile(t) { const c = toLocal(t.clat, t.clon); t.ax = c.x; t.az = c
 function disposeBTile(t) {
   t.st = -1; bTiles.delete(t.k);
   if (t.group) { bGroup.remove(t.group); t.group.traverse(o => { if (o.geometry && o.geometry !== treeGeo?.[0] && o.geometry !== treeGeo?.[1]) o.geometry.dispose(); }); }
-  cars = cars.filter(c => c.t !== t);
+  cars = cars.filter(c => c.t !== t); trains = trains.filter(c => c.t !== t);
   falling = falling.filter(f => f.t !== t);
 }
 
-// ---------------- cars ----------------
-const CARCOLS = ['#e8e8e8', '#1c1c1c', '#7a7f85', '#a32020', '#203c78', '#c9c9c4', '#3d4a3d', '#8a6d3b', '#5b5f66', '#f0f0ea', '#16324f'];
+// ---------------- road traffic and trains ----------------
+// Several vehicle types (each its own instanced mesh), spread along the OSM roads; trains run on the railway lines.
+const CARCOLS = ['#e8e8e8', '#1c1c1c', '#7a7f85', '#a32020', '#203c78', '#c9c9c4', '#3d4a3d', '#8a6d3b', '#5b5f66', '#f0f0ea', '#16324f', '#b9babc', '#2d2f33', '#6b1f2a'];
+const CAR_MAX = 8000;
+let carMeshes = {}, trainMeshes = {}, trains = [];
+const pickType = () => { let x = Math.random(); for (const [k, w] of CAR_TYPES) { x -= w; if (x <= 0) return k; } return 'sedan'; };
 function spawnCars(t) {
+  if (t.rails && t.rails.length) for (const r of t.rails) if (r.len > 600 && trains.length < 40 && Math.random() < 0.7) {
+    const ncar = r.tram ? 2 + Math.floor(Math.random() * 2) : 4 + Math.floor(Math.random() * 7);
+    trains.push({ t, road: r, s: Math.random() * r.len, dir: Math.random() < 0.5 ? 1 : -1, sp: r.tram ? 9 : 22 + Math.random() * 14, n: ncar, tram: r.tram, freight: !r.tram && Math.random() < 0.35, col: new THREE.Color(r.tram ? '#d23c2a' : ['#c8352c', '#e8e8e8', '#2c5c8a', '#3a7a4a', '#f2c21a'][Math.floor(Math.random() * 5)]), seg: 0 });
+  }
   if (!t.roads.length || !carDensity) return;
   const total = t.roads.reduce((s, r) => s + r.len * r.w, 0);
-  const n = Math.min(160 * carDensity, Math.floor(total / (320 / carDensity)));
-  for (let i = 0; i < n && cars.length < 2400; i++) {
+  const n = Math.min(420 * carDensity, Math.floor(total / (130 / carDensity)));
+  for (let i = 0; i < n && cars.length < CAR_MAX; i++) {
     let x = Math.random() * total, road = t.roads[0];
     for (const r of t.roads) { x -= r.len * r.w; if (x <= 0) { road = r; break; } }
     if (road.len < 30) continue;
-    cars.push({ t, road, s: Math.random() * road.len, dir: road.oneway || Math.random() < 0.5 ? 1 : -1, sp: road.sp * (0.7 + Math.random() * 0.5), seg: 0, col: new THREE.Color(CARCOLS[Math.floor(Math.random() * CARCOLS.length)]) });
+    const type = pickType(), fixed = CAR_TYPES.find(c => c[0] === type)[2];
+    const heavy = type === 'bus' || type === 'semi' || type === 'boxtruck';
+    if (heavy && road.sp < 12 && type === 'semi') continue; // semis stay on the main roads
+    cars.push({ t, road, type, s: Math.random() * road.len, dir: road.oneway || Math.random() < 0.5 ? 1 : -1, sp: road.sp * (heavy ? 0.75 : 0.7 + Math.random() * 0.5), seg: 0, lane: road.oneway ? (Math.random() < 0.5 ? -1.8 : 1.8) * (road.w > 1 ? 1 : 0) : (road.w > 1 ? (Math.random() < 0.5 ? 2.0 : 5.6) : 2.0), col: new THREE.Color(fixed || CARCOLS[Math.floor(Math.random() * CARCOLS.length)]), hp: heavy ? 3 : 1 });
   }
 }
 const _cq = new THREE.Quaternion(), _cs = new THREE.Vector3(1, 1, 1);
+function alongRoad(c, s, out) { // position and heading on a polyline at distance s
+  const r = c.road; let i = Math.min(c.seg, r.pts.length - 2);
+  while (i < r.pts.length - 2 && r.cum[i + 1] < s) i++;
+  while (i > 0 && r.cum[i] > s) i--;
+  const a = r.pts[i], b = r.pts[i + 1], sl = r.cum[i + 1] - r.cum[i] || 1, f = Math.min(1, Math.max(0, (s - r.cum[i]) / sl));
+  out.dx = (b[0] - a[0]) / sl * c.dir; out.dz = (b[1] - a[1]) / sl * c.dir;
+  out.x = c.t.ax + a[0] + (b[0] - a[0]) * f; out.z = c.t.az + a[1] + (b[1] - a[1]) * f; out.y = r.hs[i] + (r.hs[i + 1] - r.hs[i]) * f; out.i = i;
+  return out;
+}
+const _pa = {};
 function updateCars(dt, camPos) {
-  let n = 0;
+  const cnt = {}; for (const k in carMeshes) cnt[k] = 0;
   for (const c of cars) {
+    if (c.dead) continue;
     const r = c.road;
     c.s += c.dir * c.sp * dt;
     if (c.s > r.len) { if (r.oneway) c.s = 0; else { c.s = r.len; c.dir = -1; } }
     else if (c.s < 0) { c.s = 0; c.dir = 1; }
-    let i = Math.min(c.seg, r.pts.length - 2);
-    while (i < r.pts.length - 2 && r.cum[i + 1] < c.s) i++;
-    while (i > 0 && r.cum[i] > c.s) i--;
-    c.seg = i;
-    const a = r.pts[i], b = r.pts[i + 1], sl = r.cum[i + 1] - r.cum[i] || 1, f = (c.s - r.cum[i]) / sl;
-    const dx = (b[0] - a[0]) / sl * c.dir, dz = (b[1] - a[1]) / sl * c.dir;
-    const lane = r.oneway ? 0 : 2.0;
-    const x = c.t.ax + a[0] + (b[0] - a[0]) * f - dz * lane, z = c.t.az + a[1] + (b[1] - a[1]) * f + dx * lane;
+    const p = alongRoad(c, c.s, _pa); c.seg = p.i;
+    const x = p.x - p.dz * c.lane, z = p.z + p.dx * c.lane;
+    c.wx = x; c.wy = p.y + 1; c.wz = z; c.vx = p.dx * c.sp; c.vz = p.dz * c.sp;
     if (Math.abs(x - camPos.x) > 9000 || Math.abs(z - camPos.z) > 9000) continue;
-    const y = r.hs[i] + (r.hs[i + 1] - r.hs[i]) * f + 0.05;
-    _cq.setFromAxisAngle(_up, Math.atan2(-dx, -dz));
-    _m.compose(_v.set(x, y, z), _cq, _cs);
-    carMesh.setMatrixAt(n, _m); carMesh.setColorAt(n, c.col); n++;
-    if (n >= 2400) break;
+    const m = carMeshes[c.type]; if (!m || cnt[c.type] >= m.instanceMatrix.count) continue;
+    _cq.setFromAxisAngle(_up, Math.atan2(-p.dx, -p.dz));
+    _m.compose(_v.set(x, p.y + 0.05, z), _cq, _cs);
+    m.setMatrixAt(cnt[c.type], _m); m.setColorAt(cnt[c.type], c.col); cnt[c.type]++;
   }
-  carMesh.count = n; carMesh.instanceMatrix.needsUpdate = true; if (carMesh.instanceColor) carMesh.instanceColor.needsUpdate = true;
+  for (const k in carMeshes) { const m = carMeshes[k]; m.count = cnt[k]; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+  // trains: each car follows the one ahead along the line
+  const tc = { loco: 0, coach: 0 };
+  for (const tr of trains) {
+    if (tr.dead) continue;
+    const r = tr.road; tr.s += tr.dir * tr.sp * dt;
+    if (tr.s > r.len) { tr.s = r.len; tr.dir = -1; } else if (tr.s < 0) { tr.s = 0; tr.dir = 1; }
+    for (let k = 0; k < tr.n; k++) {
+      const loco = k === 0 || (!tr.tram && k === tr.n - 1 && !tr.freight), Lc = loco ? 19.6 : 22.6;
+      const s = tr.s - tr.dir * (k === 0 ? 0 : 19.6 + (k - 0.5) * 22.6 - 11.3 + 9.8);
+      if (s < 0 || s > r.len) continue;
+      const p = alongRoad(tr, s, _pa); if (k === 0) { tr.seg = p.i; tr.wx = p.x; tr.wy = p.y + 2; tr.wz = p.z; tr.vx = p.dx * tr.sp; tr.vz = p.dz * tr.sp; }
+      if (Math.abs(p.x - camPos.x) > 9000 || Math.abs(p.z - camPos.z) > 9000) continue;
+      const key = loco ? 'loco' : 'coach', m = trainMeshes[key]; if (tc[key] >= m.instanceMatrix.count) continue;
+      _cq.setFromAxisAngle(_up, Math.atan2(-p.dx, -p.dz) + (k === tr.n - 1 && loco && k ? Math.PI : 0));
+      _m.compose(_v.set(p.x, p.y + 0.3, p.z), _cq, _cs);
+      m.setMatrixAt(tc[key], _m); m.setColorAt(tc[key], tr.freight && !loco ? _cfr : tr.col); tc[key]++; void Lc;
+    }
+  }
+  for (const k in trainMeshes) { const m = trainMeshes[k]; m.count = tc[k]; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
 }
-
+const _cfr = new THREE.Color('#7a4a32');
+// Road vehicles and trains near a point, for the sensors (radar / targeting pod) and weapons.
+export function groundVehicles(p, range) {
+  const out = [], r2 = range * range;
+  for (const c of cars) if (!c.dead && c.wx != null) { const dx = c.wx - p.x, dz = c.wz - p.z; if (dx * dx + dz * dz < r2) out.push(c); }
+  for (const tr of trains) if (!tr.dead && tr.wx != null) { const dx = tr.wx - p.x, dz = tr.wz - p.z; if (dx * dx + dz * dz < r2) out.push(tr); }
+  return out;
+}
+export function vehicleName(c) { return c.n ? (c.tram ? 'Tram' : c.freight ? 'Freight train' : 'Train') : { sedan: 'Car', hatch: 'Car', suv: 'SUV', pickup: 'Pickup', van: 'Van', bus: 'Bus', boxtruck: 'Truck', semi: 'Semi truck' }[c.type] || 'Vehicle'; }
+export function hitVehicle(c, dmg = 1) {
+  if (c.dead) return false; c.hp = (c.hp || (c.n ? 6 : 1)) - dmg; if (c.hp > 0) return false;
+  c.dead = true; c.sp = 0;
+  if (fx && c.wx != null) { const p = new THREE.Vector3(c.wx, c.wy, c.wz); fx.dust(p, 6, 4); spawnDebris(p, c.n ? 30 : 10, c.col, 10, c.n ? 10 : 3); }
+  return true;
+}
 // ---------------- destruction ----------------
 let falling = [], collapsing = [], debris = [], debrisMesh;
 const DMAX = 700;
@@ -570,6 +669,8 @@ export function blast(p, radius) {
 // ---------------- airport hangars (where OSM has none) ----------------
 const aptDone = new Set();
 export function ensureAirportHangars(rw) {
+  return true; // only real OSM hangars are drawn now (nothing invented)
+  // eslint-disable-next-line no-unreachable
   if (!rw || aptDone.has(rw.apt + rw.idx)) return true;
   const mlat = (rw.lat1 + rw.lat2) / 2, mlon = (rw.lon1 + rw.lon2) / 2;
   const tx = Math.floor(lon2tx(mlon, BZ)), ty = Math.floor(lat2ty(mlat, BZ));
@@ -617,14 +718,15 @@ export function ensureAirportHangars(rw) {
 export function initOsm(sc) {
   scene = sc;
   bGroup = new THREE.Group(); scene.add(bGroup);
-  carMesh = new THREE.InstancedMesh(carGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), 2400);
-  carMesh.frustumCulled = false; carMesh.count = 0; carMesh.setColorAt(0, new THREE.Color(1, 1, 1)); scene.add(carMesh);
+  const cm = new THREE.MeshLambertMaterial({ vertexColors: true }), cg = carGeometries(), tg = trainGeometries();
+  for (const [k, w] of CAR_TYPES) { const m = new THREE.InstancedMesh(cg[k], cm, Math.ceil(CAR_MAX * w * 1.5) + 50); m.frustumCulled = false; m.count = 0; m.setColorAt(0, new THREE.Color(1, 1, 1)); scene.add(m); carMeshes[k] = m; }
+  for (const k of ['loco', 'coach']) { const m = new THREE.InstancedMesh(tg[k], cm, k === 'loco' ? 120 : 400); m.frustumCulled = false; m.count = 0; m.setColorAt(0, new THREE.Color(1, 1, 1)); scene.add(m); trainMeshes[k] = m; }
   debrisMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0xffffff }), DMAX);
   debrisMesh.frustumCulled = false; debrisMesh.count = 0; debrisMesh.setColorAt(0, new THREE.Color(1, 1, 1)); scene.add(debrisMesh);
 }
 export function updateOsm(dt, camPos, opts, now) {
   treesOn = opts.trees !== false;
-  bGroup.visible = opts.buildings; carMesh.visible = opts.buildings && carDensity > 0;
+  bGroup.visible = opts.buildings; for (const k in carMeshes) carMeshes[k].visible = opts.buildings && carDensity > 0; for (const k in trainMeshes) trainMeshes[k].visible = opts.buildings;
   bUni.uNight.value = Math.min(1, Math.max(0, (0.62 - env.day) / 0.4)) * 1.4;
   for (const t of bTiles.values()) if (t.treeMesh) for (const m of t.treeMesh) m.visible = treesOn;
   updateDestruction(dt);
@@ -633,7 +735,7 @@ export function updateOsm(dt, camPos, opts, now) {
   const { toGeo } = opts;
   const g = toGeo(camPos.x, camPos.z);
   const cx = Math.floor(lon2tx(g.lon, BZ)), cy = Math.floor(lat2ty(g.lat, BZ));
-  const want = opts.agl < 5000 ? 2 : opts.agl < 9000 ? 1 : 0;
+  const want = opts.agl < 1500 ? 3 : opts.agl < 5000 ? 2 : opts.agl < 9000 ? 1 : 0;
   const cand = [];
   for (let dy = -want; dy <= want; dy++) for (let dx = -want; dx <= want; dx++) {
     const k = (cx + dx) + '/' + (cy + dy);
@@ -643,9 +745,9 @@ export function updateOsm(dt, camPos, opts, now) {
   }
   for (const t of bTiles.values()) if (t.st === 2 && t.over !== origin.ver) placeBTile(t);
   cand.sort((a, b) => a[0] - b[0]);
-  if (cand.length && osmActive < 2 && now > osmNext) { loadBTile(cand[0][1]); osmNext = now + 400; }
-  for (const t of [...bTiles.values()]) if (Math.abs(t.x - cx) > 4 || Math.abs(t.y - cy) > 4) { if (t.st !== 1) disposeBTile(t); }
+  if (cand.length && osmActive < 3 && now > osmNext) { loadBTile(cand[0][1]); osmNext = now + 300; }
+  for (const t of [...bTiles.values()]) if (Math.abs(t.x - cx) > 5 || Math.abs(t.y - cy) > 5) { if (t.st !== 1) disposeBTile(t); }
 }
 export function shiftOsm(dx, dz) { for (const d of debris) { d.p.x -= dx; d.p.z -= dz; } }
 export function resetOsm() { debris = []; falling = []; collapsing = []; }
-export const osmStats = () => ({ tiles: [...bTiles.values()].filter(t => t.st === 2).length, loading: osmActive, cars: carMesh ? carMesh.count : 0, trees: [...bTiles.values()].reduce((s, t) => s + (t.trees ? t.trees.length : 0), 0) });
+export const osmStats = () => ({ tiles: [...bTiles.values()].filter(t => t.st === 2).length, loading: osmActive, cars: cars.length, trains: trains.length, trees: [...bTiles.values()].reduce((s, t) => s + (t.trees ? t.trees.length : 0), 0) });
