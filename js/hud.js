@@ -1,0 +1,527 @@
+// Head-up display, data strip, six-pack instrument panel and moving map.
+import * as THREE from 'three';
+import * as W from './world.js';
+
+const D2R = Math.PI / 180, KT = 0.514444, FT = 0.3048;
+const GREEN = '#a4eaa5', AMBER = '#FFC450', RED = '#FF7A5C';
+const WHITE = '#E8ECF2', DIM = '#929CAB', YEL = '#F5C518', OK = '#70D68A', BOX = 'rgba(11,13,18,0.88)', HAIR = 'rgba(255,255,255,0.10)', HAIRL = 'rgba(255,255,255,0.17)';
+const F = (s, w = 500) => `${w} ${s}px "IBM Plex Mono", ui-monospace, monospace`;
+const B = (s, w = 600) => `${w} ${s}px "Barlow", system-ui, sans-serif`;
+const BC = (s, w = 700) => `${w} ${s}px "Barlow Condensed", "Barlow", system-ui, sans-serif`;
+const pad = (n, l) => String(Math.round(n)).padStart(l, '0');
+const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+
+export class Hud {
+  constructor(hud, panel, map) {
+    this.hc = hud; this.h = hud.getContext('2d');
+    this.pc = panel; this.p = panel.getContext('2d');
+    this.mc = map; this.m = map.getContext('2d');
+    this.mapRange = 20; this.ranges = [5, 10, 20, 40, 80, 160];
+    map.addEventListener('click', () => { const i = this.ranges.indexOf(this.mapRange); this.mapRange = this.ranges[(i + 1) % this.ranges.length]; });
+    this.dpr = 1;
+  }
+  resize() {
+    const d = this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.hc.width = innerWidth * d; this.hc.height = innerHeight * d;
+    const pw = Math.min(1060, innerWidth), ph = Math.round(pw * 0.29);
+    this.pc.width = pw * d; this.pc.height = ph * d; this.pc.style.width = pw + 'px'; this.pc.style.height = ph + 'px';
+    this.pw = pw; this.ph = ph;
+    this.mc.width = 230 * d; this.mc.height = 230 * d; this.mc.style.width = '230px'; this.mc.style.height = '230px';
+  }
+  units(u) {
+    const met = u === 'metric';
+    return { spd: v => met ? v * 3.6 : v / KT, spdU: met ? 'KM/H' : 'KT', alt: v => met ? v : v / FT, altU: met ? 'M' : 'FT', vs: v => met ? v : v / FT * 60, vsU: met ? 'M/S' : 'FPM' };
+  }
+
+  draw(s) {
+    const c = this.h, d = this.dpr, Wd = innerWidth, Hd = innerHeight;
+    c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, Wd, Hd);
+    const pl = s.plane; if (!pl) return;
+    const U = this.units(s.units);
+    const cockpit = s.view === 'cockpit';
+    const conformal = cockpit && (pl.spec.mil || s.hudAlways) && s.hudOn;
+    const showPanel = cockpit && s.panel && s.hudOn && !s.cockpit3d;
+    if (conformal) this.hudSymbology(c, s, U, Wd, Hd);
+    if (s.hudOn && !conformal && !showPanel && !(cockpit && s.cockpit3d)) this.edgeHud(c, s, U, Wd, Hd);
+    if (s.hudOn) this.dataStrip(c, s, U, Wd, Hd);
+    this.warnings(c, s, Wd, Hd);
+    if (s.combatOn) this.targets(c, s, Wd, Hd);
+    // panel
+    this.pc.style.display = showPanel ? 'block' : 'none';
+    if (showPanel) this.drawPanel(s, U);
+    this.mc.style.display = s.mapOn ? 'block' : 'none';
+    if (s.mapOn) this.drawMap(s);
+  }
+
+  hudSymbology(c, s, U, Wd, Hd) {
+    const pl = s.plane, cam = s.camera;
+    const ppd = Hd / cam.fov;
+    const cx = Wd / 2, cy = Hd / 2 - (s.view === 'cockpit' ? 0 : Hd * 0.06);
+    c.save();
+    c.strokeStyle = GREEN; c.fillStyle = GREEN; c.lineWidth = 1.6; c.font = F(13);
+    c.shadowColor = 'rgba(0,0,0,0.7)'; c.shadowBlur = 3;
+    // pitch ladder
+    c.save(); c.beginPath(); c.rect(cx - 260, cy - Hd * 0.32, 520, Hd * 0.64); c.clip();
+    c.translate(cx, cy); c.rotate(-pl.bank);
+    const pd = pl.pitch / D2R;
+    for (let a = -90; a <= 90; a += 5) {
+      const y = (pd - a) * ppd;
+      if (Math.abs(y) > Hd * 0.5) continue;
+      if (a === 0) { c.beginPath(); c.moveTo(-240, y); c.lineTo(-50, y); c.moveTo(50, y); c.lineTo(240, y); c.stroke(); continue; }
+      c.setLineDash(a < 0 ? [7, 5] : []);
+      const w = a % 10 === 0 ? 70 : 40;
+      c.beginPath(); c.moveTo(-w - 40, y + (a > 0 ? 8 : -8)); c.lineTo(-w - 40, y); c.lineTo(-40, y); c.moveTo(40, y); c.lineTo(w + 40, y); c.lineTo(w + 40, y + (a > 0 ? 8 : -8)); c.stroke();
+      c.setLineDash([]);
+      if (a % 10 === 0) { c.textAlign = 'right'; c.fillText(Math.abs(a), -w - 46, y + 4); c.textAlign = 'left'; c.fillText(Math.abs(a), w + 46, y + 4); }
+    }
+    c.restore();
+    // boresight / waterline
+    c.beginPath(); c.moveTo(cx - 22, cy); c.lineTo(cx - 9, cy); c.lineTo(cx - 4, cy + 6); c.lineTo(cx, cy); c.lineTo(cx + 4, cy + 6); c.lineTo(cx + 9, cy); c.lineTo(cx + 22, cy); c.stroke();
+    // flight path marker
+    const vb = pl.vel.clone().applyQuaternion(pl.q.clone().invert());
+    if (pl.vel.length() > 15) {
+      const fx = cx + Math.atan2(vb.x, -vb.z) / D2R * ppd, fy = cy - Math.atan2(vb.y, -vb.z) / D2R * ppd;
+      c.beginPath(); c.arc(fx, fy, 7, 0, Math.PI * 2); c.moveTo(fx - 18, fy); c.lineTo(fx - 7, fy); c.moveTo(fx + 7, fy); c.lineTo(fx + 18, fy); c.moveTo(fx, fy - 7); c.lineTo(fx, fy - 14); c.stroke();
+    }
+    // bank scale
+    c.save(); c.translate(cx, cy);
+    for (const a of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) { const r = 175, t = (a - 90) * D2R; c.beginPath(); c.moveTo(Math.cos(t) * r, Math.sin(t) * r); c.lineTo(Math.cos(t) * (r + (a % 30 === 0 ? 12 : 7)), Math.sin(t) * (r + (a % 30 === 0 ? 12 : 7))); c.stroke(); }
+    c.rotate(-pl.bank); c.beginPath(); c.moveTo(0, -170); c.lineTo(-6, -160); c.lineTo(6, -160); c.closePath(); c.stroke();
+    c.restore();
+    // heading tape
+    const hy = 34, hw = 360;
+    c.save(); c.beginPath(); c.rect(cx - hw / 2, hy - 20, hw, 46); c.clip();
+    for (let h = Math.floor(pl.heading / 5) * 5 - 40; h <= pl.heading + 40; h += 5) {
+      const x = cx + (h - pl.heading) * 4.4, hh = (h + 360) % 360;
+      c.beginPath(); c.moveTo(x, hy + 10); c.lineTo(x, hy + (hh % 10 === 0 ? 0 : 5)); c.stroke();
+      if (hh % 10 === 0) { c.textAlign = 'center'; c.fillText(hh === 0 ? 'N' : hh === 90 ? 'E' : hh === 180 ? 'S' : hh === 270 ? 'W' : pad(hh / 10, 2), x, hy - 4); }
+    }
+    c.restore();
+    c.beginPath(); c.moveTo(cx, hy + 13); c.lineTo(cx - 6, hy + 21); c.lineTo(cx + 6, hy + 21); c.closePath(); c.fill();
+    c.textAlign = 'center'; c.font = F(15, 600); c.fillText(pad(pl.heading, 3), cx, hy + 40);
+    // speed tape (left) and altitude tape (right)
+    const ty = cy, tx1 = cx - 300, tx2 = cx + 300, th = Hd * 0.42;
+    const spd = U.spd(pl.ias), alt = U.alt(pl.pos.y);
+    const tape = (x, val, step, minor, left, label, fmt) => {
+      c.save(); c.beginPath(); c.rect(x - 60, ty - th / 2, 120, th); c.clip();
+      c.textAlign = left ? 'right' : 'left'; c.font = F(12);
+      const pxPer = th / (step * 6);
+      for (let v = Math.floor((val - step * 4) / minor) * minor; v <= val + step * 4; v += minor) {
+        const y = ty - (v - val) * pxPer, major = Math.abs(v % step) < 1e-6;
+        c.beginPath(); c.moveTo(x, y); c.lineTo(x + (left ? -1 : 1) * (major ? 12 : 6), y); c.stroke();
+        if (major) c.fillText(fmt(v), x + (left ? -16 : 16), y + 4);
+      }
+      c.restore();
+      c.beginPath(); c.moveTo(x, ty - th / 2); c.lineTo(x, ty + th / 2); c.stroke();
+      c.font = F(16, 600); c.textAlign = 'center';
+      const bx = x + (left ? -48 : 48);
+      c.fillStyle = 'rgba(8,14,8,0.75)'; c.fillRect(bx - 40, ty - 13, 80, 26); c.fillStyle = GREEN; c.strokeRect(bx - 40, ty - 13, 80, 26);
+      c.fillText(fmt(val, true), bx, ty + 6);
+      c.font = F(11); c.fillText(label, bx, ty - th / 2 - 6);
+    };
+    tape(tx1, spd, s.units === 'metric' ? 50 : 20, s.units === 'metric' ? 10 : 5, true, U.spdU, v => Math.max(0, Math.round(v)));
+    tape(tx2, alt, s.units === 'metric' ? 100 : 500, s.units === 'metric' ? 20 : 100, false, U.altU, (v, b) => Math.round(v).toLocaleString('en-US'));
+    c.font = F(13); c.textAlign = 'right';
+    c.fillText('M ' + pl.mach.toFixed(2), tx1 + 10, ty + th / 2 + 18);
+    c.fillText('G ' + pl.nzAero?.toFixed(1), tx1 + 10, ty + th / 2 + 36);
+    c.fillText('α ' + (pl.alpha / D2R).toFixed(1), tx1 + 10, ty + th / 2 + 54);
+    c.textAlign = 'left';
+    c.fillText((pl.vel.y >= 0 ? '+' : '') + Math.round(U.vs(pl.vel.y)) + ' ' + U.vsU, tx2 - 10, ty + th / 2 + 18);
+    if (s.agl < 2500 * FT) c.fillText('R ' + Math.round(U.alt(s.agl)), tx2 - 10, ty + th / 2 + 36);
+    c.fillText('THR ' + Math.round(Math.min(pl.thr, 1) * 100) + (pl.abPos > 0.05 ? ' AB' : '') + (pl.reverser ? ' REV' : ''), tx2 - 10, ty + th / 2 + 54);
+    // gun cross / pipper and CCIP
+    if (s.combatOn && pl.spec.weapons) {
+      const cs = s.combat, w = pl.spec.weapons;
+      if (w.gun && cs.ammo.gun > 0) {
+        const range = cs.sel && cs.sel.kind === 'air' && cs.selDist < 2000 ? cs.selDist : 750;
+        const tof = range / w.gun.vel;
+        const fwd = new THREE.Vector3(0, 0.015, -1).normalize().applyQuaternion(pl.q);
+        const pt = pl.pos.clone().addScaledVector(fwd, w.gun.vel * tof).addScaledVector(pl.vel, tof); pt.y -= 0.5 * 9.81 * tof * tof;
+        const sp = this.project(pt, cam, Wd, Hd);
+        if (sp && sp.z < 1) { c.beginPath(); c.arc(sp.x, sp.y, 16, 0, Math.PI * 2); c.moveTo(sp.x - 2, sp.y); c.lineTo(sp.x + 2, sp.y); c.stroke(); c.font = F(11); c.textAlign = 'center'; c.fillText(Math.round(range) + 'm', sp.x, sp.y + 30); }
+      }
+      if (cs.ammo.bomb > 0 && pl.vel.y < 50) {
+        const p = pl.pos.clone(), v = pl.vel.clone(); let hit = null;
+        for (let i = 0; i < 900; i++) { v.y -= 9.81 * 0.05; v.multiplyScalar(1 - 0.00006 * v.length() * 0.5); p.addScaledVector(v, 0.05); if (i % 4 === 0 && p.y < W.heightLocal(p.x, p.z)) { hit = p; break; } }
+        if (hit) { const sp = this.project(hit, cam, Wd, Hd); if (sp && sp.z < 1) { c.strokeStyle = GREEN; c.beginPath(); c.arc(sp.x, sp.y, 9, 0, Math.PI * 2); c.moveTo(sp.x, sp.y - 9); c.lineTo(cx, cy); c.stroke(); c.fillText('CCIP', sp.x + 14, sp.y + 4); } }
+      }
+    }
+    c.restore();
+  }
+  // Flight-deck HUD for outside views: tapes hug the screen edges, heading strip on top, only the FPM in the middle.
+  edgeHud(c, s, U, Wd, Hd) {
+    const pl = s.plane, cam = s.camera, met = s.units === 'metric';
+    c.save(); c.lineWidth = 1;
+    // flight path marker, projected along the velocity vector
+    if (pl.vel.length() > 15) {
+      const sp = this.project(pl.pos.clone().addScaledVector(pl.vel, 60), cam, Wd, Hd);
+      if (sp.z < 1) {
+        for (const [col, lw] of [['rgba(0,0,0,0.55)', 4], [WHITE, 2]]) {
+          c.strokeStyle = col; c.lineWidth = lw; c.beginPath();
+          c.arc(sp.x, sp.y, 8, 0, Math.PI * 2); c.moveTo(sp.x - 22, sp.y); c.lineTo(sp.x - 8, sp.y); c.moveTo(sp.x + 8, sp.y); c.lineTo(sp.x + 22, sp.y); c.moveTo(sp.x, sp.y - 8); c.lineTo(sp.x, sp.y - 16); c.stroke();
+        }
+      }
+    }
+    // heading strip, top edge
+    const hw = Math.min(440, Wd * 0.5), hh = 46, hx = Wd / 2 - hw / 2;
+    c.fillStyle = BOX; c.fillRect(hx, 0, hw, hh);
+    c.save(); c.beginPath(); c.rect(hx, 0, hw, hh); c.clip();
+    const pxd = hw / 70;
+    c.strokeStyle = DIM; c.fillStyle = DIM; c.font = B(12, 600); c.textAlign = 'center';
+    for (let h = Math.floor(pl.heading / 5) * 5 - 40; h <= pl.heading + 40; h += 5) {
+      const x = Wd / 2 + (h - pl.heading) * pxd, hd = ((h % 360) + 360) % 360;
+      c.beginPath(); c.moveTo(x + 0.5, hh); c.lineTo(x + 0.5, hh - (hd % 10 === 0 ? 9 : 5)); c.stroke();
+      if (hd % 10 === 0 && Math.abs(x - Wd / 2) > 34) { c.fillStyle = hd % 90 === 0 ? WHITE : DIM; c.fillText(hd === 0 ? 'N' : hd === 90 ? 'E' : hd === 180 ? 'S' : hd === 270 ? 'W' : pad(hd / 10, 2), x, hh - 14); }
+    }
+    if (pl.ap.on) { let dh = ((pl.ap.hdg - pl.heading + 540) % 360) - 180; dh = clampN(dh, -35, 35); const x = Wd / 2 + dh * pxd; c.fillStyle = YEL; c.fillRect(x - 6, hh - 4, 12, 4); c.fillRect(x - 2, hh - 9, 4, 5); }
+    c.restore();
+    this.readout(c, Wd / 2 - 30, 4, 60, 24, pad(pl.heading, 3), 'down');
+    // tapes
+    const th = Math.min(Hd * 0.46, 420), ty = Hd * 0.45 - th / 2, tw = 92, rowH = 24;
+    const spd = U.spd(pl.ias), alt = U.alt(pl.pos.y);
+    const p = pl.spec.perf;
+    this.tape(c, 0, ty, tw, th, rowH, spd, met ? 50 : 20, met ? 10 : 5, true, v => Math.max(0, Math.round(v)),
+      ['G/S', pad(U.spd(Math.hypot(pl.vel.x, pl.vel.z)), 3)], ['THR', Math.round(Math.min(pl.thr, 1) * 100) + (pl.abPos > 0.05 ? ' AB' : pl.reverser ? ' R' : '')],
+      { bug: pl.ap.at ? U.spd(pl.ap.spd * KT) : null, red: [0, U.spd(p.vs * KT)], amber: [U.spd(p.vne * KT), 1e9], unit: U.spdU });
+    this.tape(c, Wd - tw - 8, ty, tw + 8, th, rowH, alt, met ? 100 : 500, met ? 20 : 100, false, v => Math.round(v).toLocaleString('en-US'),
+      ['V/S', (pl.vel.y >= 0 ? '+' : '') + Math.round(U.vs(pl.vel.y))], ['AGL', s.agl < 2500 * FT ? Math.round(U.alt(Math.max(0, s.agl))) : '----'],
+      { bug: pl.ap.on ? U.alt(pl.ap.alt) : null, ground: U.alt(pl.pos.y - Math.max(0, s.agl)), unit: U.altU });
+    c.restore();
+  }
+  readout(c, x, y, w, h, txt, notch) {
+    c.fillStyle = '#0B0D12'; c.fillRect(x, y, w, h);
+    c.strokeStyle = YEL; c.lineWidth = 1; c.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    c.fillStyle = YEL; c.beginPath();
+    if (notch === 'down') { c.moveTo(x + w / 2 - 5, y + h); c.lineTo(x + w / 2 + 5, y + h); c.lineTo(x + w / 2, y + h + 6); }
+    else if (notch === 'right') { c.moveTo(x + w, y + h / 2 - 5); c.lineTo(x + w, y + h / 2 + 5); c.lineTo(x + w + 6, y + h / 2); }
+    else { c.moveTo(x, y + h / 2 - 5); c.lineTo(x, y + h / 2 + 5); c.lineTo(x - 6, y + h / 2); }
+    c.fill();
+    c.fillStyle = WHITE; c.font = F(17, 600); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(txt, x + w / 2, y + h / 2 + 1); c.textBaseline = 'alphabetic';
+  }
+  tape(c, x, y, w, h, rowH, val, step, minor, left, fmt, head, foot, o) {
+    c.fillStyle = BOX; c.fillRect(x, y, w, h + rowH * 2);
+    const row = (yy, [k, v]) => { c.fillStyle = DIM; c.font = B(12, 600); c.textAlign = 'left'; c.fillText(k, x + 8, yy + 16); c.fillStyle = WHITE; c.font = F(13, 500); c.textAlign = 'right'; c.fillText(v, x + w - 8, yy + 16); };
+    row(y, head); row(y + rowH + h, foot);
+    c.fillStyle = HAIR; c.fillRect(x, y + rowH, w, 1); c.fillRect(x, y + rowH + h - 1, w, 1);
+    const t0 = y + rowH, cy = t0 + h / 2, ppu = h / (step * 5);
+    const edge = left ? x + w - 1 : x + 1, dir = left ? -1 : 1;
+    c.save(); c.beginPath(); c.rect(x, t0, w, h); c.clip();
+    // coloured bands on the scale edge
+    const band = (a, b, col) => { const y1 = cy - (b - val) * ppu, y2 = cy - (a - val) * ppu; c.fillStyle = col; c.fillRect(left ? edge - 4 : edge, Math.max(t0, y1), 4, Math.min(t0 + h, y2) - Math.max(t0, y1)); };
+    if (o.red) band(o.red[0], o.red[1], RED);
+    if (o.amber) band(o.amber[0], o.amber[1], AMBER);
+    if (o.ground != null) { const gy = cy - (o.ground - val) * ppu; if (gy < t0 + h) { c.fillStyle = 'rgba(160,110,60,0.35)'; c.fillRect(x, gy, w, t0 + h - gy); c.fillStyle = AMBER; c.fillRect(x, gy, w, 2); } }
+    c.strokeStyle = DIM; c.lineWidth = 1; c.font = F(12, 500); c.textAlign = left ? 'right' : 'left';
+    for (let v = Math.floor((val - step * 3) / minor) * minor; v <= val + step * 3; v += minor) {
+      const yy = Math.round(cy - (v - val) * ppu) + 0.5, major = Math.abs(v % step) < 1e-6;
+      c.beginPath(); c.moveTo(edge, yy); c.lineTo(edge + dir * (major ? 10 : 5), yy); c.stroke();
+      if (major && (left ? v >= 0 : true)) { c.fillStyle = DIM; c.fillText(fmt(v), edge + dir * 14, yy + 4); }
+    }
+    if (o.bug != null) { const by = clampN(cy - (o.bug - val) * ppu, t0 + 4, t0 + h - 4); c.fillStyle = YEL; c.fillRect(left ? edge - 8 : edge, by - 6, 8, 12); }
+    c.restore();
+    const rw = w - 22, rx = left ? x + 6 : x + w - rw - 6;
+    this.readout(c, rx, cy - 14, rw, 28, fmt(val), left ? 'right' : 'left');
+    c.fillStyle = DIM; c.font = B(11, 600); c.textAlign = left ? 'left' : 'right'; c.fillText(o.unit, left ? x + 8 : x + w - 8, t0 + 14);
+  }
+  project(p, cam, Wd, Hd) {
+    const v = p.clone().project(cam);
+    const behind = p.clone().sub(cam.position).dot(cam.getWorldDirection(new THREE.Vector3())) < 0;
+    return { x: (v.x + 1) / 2 * Wd, y: (1 - v.y) / 2 * Hd, z: behind ? 2 : v.z };
+  }
+  dataStrip(c, s, U, Wd, Hd) {
+    const pl = s.plane;
+    const a = pl.spec.aero, names = a.flapNames;
+    const flapTxt = a.flaps.length > 1 ? (names ? names[pl.flapIdx] : a.flaps[pl.flapIdx] + '°') : '—';
+    const gear = pl.spec.geo.gear.retract ? (pl.gearPos > 0.99 ? 'Down' : pl.gearPos < 0.01 ? 'Up' : 'Moving') : 'Fixed';
+    const eng = pl.spec.eng.type === 'piston' ? ['RPM', Math.round(700 + 2000 * pl.n1)] : ['N1', Math.round(pl.n1 * 100) + '%'];
+    // [label, value, detail, colour]
+    const rows = [
+      ['Mach', pl.mach.toFixed(2), 'G ' + (pl.nzAero?.toFixed(1) ?? '1.0')],
+      [eng[0], eng[1], pl.abPos > 0.05 ? 'Afterburner' : pl.reverser ? 'Reverse' : ''],
+      ['Fuel', pl.fuel > 9999 ? (pl.fuel / 1000).toFixed(1) + ' t' : Math.round(pl.fuel) + ' kg', Math.round(pl.fuel / pl.spec.fuel * 100) + '%', pl.fuel < pl.spec.fuel * 0.08 ? AMBER : null],
+      ['Flaps', flapTxt, pl.spoiler ? 'Speed brake' : ''],
+      ['Gear', gear, pl.parking ? 'Parking brake' : pl.brake > 0.1 ? 'Brakes' : '', gear === 'Down' ? OK : gear === 'Moving' ? AMBER : null],
+      ['Trim', (pl.trim * 100).toFixed(0), (s.scheme === 'simple' ? 'Simple' : 'Advanced') + (pl.fbw ? ' · FBW' : '')],
+    ];
+    if (pl.ap.on || pl.ap.at) rows.push(['Autopilot', pl.ap.on ? 'On' : 'Off', pl.ap.at ? 'A/T ' + Math.round(U.spd(pl.ap.spd * KT)) : '', OK]);
+    if (s.combatOn && pl.spec.weapons) {
+      const am = s.combat.ammo, sel = s.combat.wpn, nm = { ir: 'IR missile', radar: 'Radar missile', agm: 'Air-to-ground' }[sel] || sel;
+      rows.push(['Weapon', nm || '—', `${sel ? am[sel] : 0} left`, YEL]);
+      rows.push(['Gun', am.gun, `Bombs ${am.bomb} · Flares ${am.flares}`]);
+    }
+    if (s.combatOn) {
+      rows.push(['Hull', Math.max(0, Math.round(pl.hp)) + '%', 'Kills ' + s.combat.kills, pl.hp < 50 ? AMBER : null]);
+      if (s.combat.sel) rows.push(['Target', s.combat.sel.name, (s.combat.selDist / 1852).toFixed(1) + ' nm' + (s.combat.locked ? ' · Lock' : ''), s.combat.locked ? RED : null]);
+    }
+    c.save();
+    const lh = 22, w = 286, h = rows.length * lh + 16;
+    const panelUp = s.view === 'cockpit' && s.panel && !s.cockpit3d && Wd < this.pw + 2 * (w + 24);
+    if (panelUp && Wd < w + 40) { c.restore(); return; }
+    const x = Wd - w - 16, y = Hd - h - 16 - (panelUp ? this.ph : 0);
+    c.fillStyle = BOX; c.fillRect(x, y, w, h);
+    rows.forEach(([k, v, dtl, col], i) => {
+      const yy = y + 8 + i * lh + 15;
+      if (i && (i === 2 || i === 6)) { c.fillStyle = HAIR; c.fillRect(x + 10, yy - 16, w - 20, 1); }
+      c.textAlign = 'left'; c.fillStyle = DIM; c.font = B(13, 500); c.fillText(k, x + 12, yy);
+      c.fillStyle = col || WHITE; c.font = F(13, 500); c.fillText(String(v), x + 92, yy);
+      c.textAlign = 'right'; c.fillStyle = DIM; c.font = B(12, 500); c.fillText(dtl || '', x + w - 12, yy);
+    });
+    c.restore();
+  }
+  warnings(c, s, Wd, Hd) {
+    const pl = s.plane, t = performance.now() / 1000, blink = Math.floor(t * 3) % 2 === 0;
+    const w = [];
+    if (pl.stall > 0.05 || (pl.alpha > pl.alphaS * 0.92 && !pl.onGround && pl.ias > 10)) w.push(['STALL', RED]);
+    if (s.pullUp) w.push(['PULL UP', RED]);
+    if (pl.overspeed) w.push(['OVERSPEED', RED]);
+    if (pl.overG > 0) w.push(['OVER-G', AMBER]);
+    if (s.combat && s.combat.mws > 0) w.push(['MISSILE', RED]);
+    if (pl.fuel < pl.spec.fuel * 0.08) w.push(['LOW FUEL', AMBER]);
+    if (s.gearWarn) w.push(['GEAR', RED]);
+    if (pl.hp < 50 && s.combatOn) w.push(['DAMAGE', AMBER]);
+    if (pl.parking && pl.thr > 0.6) w.push(['PARK BRAKE', AMBER]);
+    if (!w.length) return;
+    c.save(); c.font = BC(22, 700); c.textAlign = 'center';
+    w.forEach(([txt, col], i) => {
+      const y = (s.view === 'cockpit' ? Math.max(110, Hd * 0.2) : 82) + i * 36, tw = c.measureText(txt).width + 36;
+      c.fillStyle = BOX; c.fillRect(Wd / 2 - tw / 2, y - 23, tw, 32);
+      c.fillStyle = col; c.fillRect(Wd / 2 - tw / 2, y + 6, tw, 3);
+      c.globalAlpha = col === RED && !blink && txt !== 'PULL UP' ? 0.35 : 1;
+      c.fillText(txt, Wd / 2, y); c.globalAlpha = 1;
+    });
+    c.restore();
+  }
+  targets(c, s, Wd, Hd) {
+    const cs = s.combat, cam = s.camera, pl = s.plane;
+    c.save(); c.lineWidth = 1.6; c.font = F(12);
+    for (const e of cs.enemies) {
+      if (!e.alive) continue;
+      const sp = this.project(e.pos, cam, Wd, Hd);
+      const d = e.pos.distanceTo(pl.pos);
+      const sel = e === cs.sel;
+      c.strokeStyle = c.fillStyle = sel ? (cs.locked ? RED : AMBER) : 'rgba(255,120,100,0.85)';
+      if (sp.z < 1 && sp.x > 0 && sp.x < Wd && sp.y > 0 && sp.y < Hd) {
+        const r = sel ? 18 : 10;
+        if (sel && cs.locked) { c.beginPath(); c.moveTo(sp.x, sp.y - r * 1.4); c.lineTo(sp.x + r * 1.4, sp.y); c.lineTo(sp.x, sp.y + r * 1.4); c.lineTo(sp.x - r * 1.4, sp.y); c.closePath(); c.stroke(); }
+        c.strokeRect(sp.x - r, sp.y - r, r * 2, r * 2);
+        if (sel || d < 8000) { c.textAlign = 'left'; c.fillText(`${e.name} ${(d / 1852).toFixed(1)}`, sp.x + r + 4, sp.y - r + 10); }
+      } else if (sel) {
+        // arrow toward off-screen target
+        let dx = sp.x - Wd / 2, dy = sp.y - Hd / 2; if (sp.z >= 1) { dx = -dx; dy = -dy; }
+        const a = Math.atan2(dy, dx), r = Math.min(Wd, Hd) * 0.3;
+        c.save(); c.translate(Wd / 2 + Math.cos(a) * r, Hd / 2 + Math.sin(a) * r); c.rotate(a);
+        c.beginPath(); c.moveTo(14, 0); c.lineTo(-8, -9); c.lineTo(-8, 9); c.closePath(); c.fill(); c.restore();
+      }
+    }
+    // incoming missiles
+    for (const m of cs.missiles) {
+      if (m.target !== pl) continue;
+      const sp = this.project(m.p, cam, Wd, Hd);
+      if (sp.z < 1) { c.strokeStyle = RED; c.beginPath(); c.arc(sp.x, sp.y, 8, 0, Math.PI * 2); c.stroke(); }
+    }
+    if (cs.sel && cs.lockT > 0 && !cs.locked) { c.fillStyle = AMBER; c.textAlign = 'center'; c.font = F(14, 600); c.fillText('LOCKING…', Wd / 2, Hd / 2 + 80); }
+    if (cs.locked) { c.fillStyle = RED; c.textAlign = 'center'; c.font = F(14, 700); c.fillText(cs.wpn === 'ir' ? 'IR LOCK — SHOOT' : cs.wpn === 'radar' ? 'RADAR LOCK — SHOOT' : 'TGT LOCK — SHOOT', Wd / 2, Hd / 2 + 80); }
+    c.restore();
+  }
+
+  // ---------------- instrument panel ----------------
+  // Draw the same panel into another canvas (the 3D cockpit's panel texture).
+  drawPanelTo(cv, s) {
+    const keep = [this.p, this.pw, this.ph, this.dpr];
+    this.p = cv.getContext('2d'); this.pw = cv.width; this.ph = cv.height; this.dpr = 1;
+    try { this.drawPanel(s, this.units(s.units)); } finally { [this.p, this.pw, this.ph, this.dpr] = keep; }
+  }
+  drawPanel(s, U) {
+    const c = this.p, d = this.dpr, W0 = this.pw, H0 = this.ph, pl = s.plane;
+    c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, W0, H0);
+    // panel body
+    c.fillStyle = 'rgba(15,19,26,0.96)'; c.fillRect(0, 0, W0, H0);
+    c.fillStyle = HAIRL; c.fillRect(0, 0, W0, 1);
+    const r = Math.min(H0 * 0.21, W0 * 0.072), gx = W0 * 0.3, gy1 = H0 * 0.3, gy2 = H0 * 0.73, dx = r * 2.35;
+    this.asi(c, gx - dx, gy1, r, pl, s);
+    this.attitude(c, gx, gy1, r, pl);
+    this.altimeter(c, gx + dx, gy1, r, pl);
+    this.turnCoord(c, gx - dx, gy2, r, pl);
+    this.headingInd(c, gx, gy2, r, pl);
+    this.vsi(c, gx + dx, gy2, r, pl);
+    // engine and systems column
+    const ex = gx + dx * 2.1;
+    this.gauge(c, ex, gy1, r * 0.82, pl.spec.eng.type === 'piston' ? 'RPM' : pl.spec.eng.type === 'turboprop' ? 'TQ %' : 'N1 %', pl.spec.eng.type === 'piston' ? (700 + 2000 * pl.n1) / 2700 : pl.n1, pl.spec.eng.type === 'piston' ? Math.round(700 + 2000 * pl.n1) : Math.round(pl.n1 * 100), pl.abPos > 0.05 ? 'AB' : '');
+    this.gauge(c, ex, gy2, r * 0.82, 'FUEL', pl.fuel / pl.spec.fuel, pl.fuel > 9999 ? (pl.fuel / 1000).toFixed(1) + 't' : Math.round(pl.fuel), 'kg');
+    // annunciators
+    const ax = ex + r * 1.25, aw = Math.min(170, W0 - ax - 12);
+    c.font = F(12, 600); c.textBaseline = 'middle';
+    c.font = B(12, 600);
+    const ann = (y, txt, on, col) => { c.fillStyle = '#0B0E13'; c.fillRect(ax, y, aw, 22); c.strokeStyle = on ? col : HAIR; c.strokeRect(ax + .5, y + .5, aw - 1, 21); c.fillStyle = on ? col : '#4A5363'; c.textAlign = 'center'; c.fillText(txt, ax + aw / 2, y + 12); };
+    const gear = pl.spec.geo.gear.retract ? (pl.gearPos > 0.99 ? 'GEAR DOWN' : pl.gearPos < 0.01 ? 'GEAR UP' : 'GEAR MOVING') : 'GEAR FIXED';
+    ann(H0 * 0.12, gear, pl.gearPos > 0.99 || (pl.gearPos > 0.01 && pl.gearPos < 0.99), pl.gearPos > 0.99 ? OK : RED);
+    const a = pl.spec.aero; ann(H0 * 0.12 + 28, 'FLAPS ' + (a.flapNames ? a.flapNames[pl.flapIdx] : a.flaps[pl.flapIdx] ?? 0), pl.flapIdx > 0, AMBER);
+    ann(H0 * 0.12 + 56, pl.parking ? 'PARKING BRAKE' : 'BRAKES', pl.parking || pl.brake > 0.1, RED);
+    ann(H0 * 0.12 + 84, 'SPEED BRAKE', pl.spoiler > 0, AMBER);
+    ann(H0 * 0.12 + 112, 'AUTOPILOT', pl.ap.on, OK);
+    ann(H0 * 0.12 + 140, 'REVERSE', pl.reverser, AMBER);
+    // trim indicator
+    c.fillStyle = '#ddd'; c.textAlign = 'left'; c.font = F(11); c.fillText('TRIM', ax, H0 * 0.12 + 182);
+    c.fillStyle = '#111'; c.fillRect(ax + 44, H0 * 0.12 + 174, aw - 44, 14);
+    c.fillStyle = '#e8e6dc'; c.fillRect(ax + 44 + (aw - 44) * (0.5 - pl.trim * 0.5) - 2, H0 * 0.12 + 172, 4, 18);
+    // throttle quadrant at left
+    const tx = W0 * 0.06, ty0 = H0 * 0.18, th = H0 * 0.64;
+    c.fillStyle = '#121310'; c.fillRect(tx - 12, ty0, 24, th);
+    c.fillStyle = '#e8e6dc'; c.font = F(11); c.textAlign = 'center'; c.fillText('THR', tx, ty0 - 8);
+    const tp = Math.min(pl.thr, 1.15) / 1.15;
+    c.fillStyle = pl.abPos > 0.05 ? '#ff9a40' : '#bfbcae'; c.fillRect(tx - 22, ty0 + th * (1 - tp) - 8, 44, 16);
+    if (pl.spec.eng.ab) { c.strokeStyle = '#ff9a40'; c.beginPath(); c.moveTo(tx - 14, ty0 + th * (1 - 1 / 1.15)); c.lineTo(tx + 14, ty0 + th * (1 - 1 / 1.15)); c.stroke(); }
+    c.fillStyle = '#e8e6dc'; c.fillText(Math.round(Math.min(pl.thr, 1) * 100) + '%', tx, ty0 + th + 16);
+    c.textBaseline = 'alphabetic';
+  }
+  face(c, x, y, r) {
+    c.fillStyle = '#080B10'; c.beginPath(); c.arc(x, y, r * 1.08, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#0B0E13'; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = '#2A323F'; c.lineWidth = 1.5; c.stroke();
+  }
+  needle(c, x, y, a, len, w = 3, col = '#f1efe6') {
+    c.save(); c.translate(x, y); c.rotate(a); c.fillStyle = col;
+    c.beginPath(); c.moveTo(-w, 0); c.lineTo(0, -len); c.lineTo(w, 0); c.lineTo(0, len * 0.15); c.closePath(); c.fill(); c.restore();
+  }
+  ticks(c, x, y, r, a0, a1, n, major, labels) {
+    c.strokeStyle = '#f1efe6'; c.fillStyle = '#f1efe6'; c.font = F(Math.max(9, r * 0.17)); c.textAlign = 'center'; c.textBaseline = 'middle';
+    for (let i = 0; i <= n; i++) {
+      const a = a0 + (a1 - a0) * i / n - Math.PI / 2, mj = i % major === 0;
+      c.lineWidth = mj ? 2 : 1; c.beginPath(); c.moveTo(x + Math.cos(a) * r * 0.92, y + Math.sin(a) * r * 0.92); c.lineTo(x + Math.cos(a) * r * (mj ? 0.76 : 0.84), y + Math.sin(a) * r * (mj ? 0.76 : 0.84)); c.stroke();
+      if (mj && labels) c.fillText(labels(i), x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.6);
+    }
+    c.textBaseline = 'alphabetic';
+  }
+  asi(c, x, y, r, pl) {
+    this.face(c, x, y, r);
+    const p = pl.spec.perf, max = Math.ceil(p.vne * 1.2 / 50) * 50, a0 = -150 * D2R, a1 = 150 * D2R, A = v => a0 + (a1 - a0) * Math.min(v, max) / max;
+    c.lineWidth = r * 0.07;
+    const arc = (v0, v1, col, rr) => { c.strokeStyle = col; c.beginPath(); c.arc(x, y, r * rr, A(v0) - Math.PI / 2, A(v1) - Math.PI / 2); c.stroke(); };
+    arc(p.vs * 0.9, p.vapp * 1.3, '#e8e6dc', 0.82); arc(p.vs, p.vne * 0.85, '#3fae4a', 0.9); arc(p.vne * 0.85, p.vne, '#e0b030', 0.9); arc(p.vne, p.vne * 1.01, '#e03030', 0.9);
+    this.ticks(c, x, y, r, a0 + Math.PI / 2 * 0, a1, 20, 4, i => Math.round(max * i / 20));
+    c.font = F(r * 0.14); c.fillText('KNOTS', x, y + r * 0.38);
+    this.needle(c, x, y, A(pl.ias / KT), r * 0.85);
+  }
+  attitude(c, x, y, r, pl) {
+    this.face(c, x, y, r);
+    c.save(); c.beginPath(); c.arc(x, y, r * 0.95, 0, Math.PI * 2); c.clip();
+    c.translate(x, y); c.rotate(-pl.bank);
+    const ppd = r / 30, off = pl.pitch / D2R * ppd;
+    c.fillStyle = '#3d78b8'; c.fillRect(-r * 2, -r * 3 + off, r * 4, r * 3);
+    c.fillStyle = '#7a5530'; c.fillRect(-r * 2, off, r * 4, r * 3);
+    c.strokeStyle = '#fff'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(-r * 2, off); c.lineTo(r * 2, off); c.stroke();
+    c.fillStyle = '#fff'; c.font = F(r * 0.11); c.textAlign = 'center';
+    for (let a = -30; a <= 30; a += 5) { if (!a) continue; const yy = off - a * ppd, w = a % 10 ? r * 0.15 : r * 0.32; c.beginPath(); c.moveTo(-w, yy); c.lineTo(w, yy); c.stroke(); if (a % 10 === 0) c.fillText(Math.abs(a), -w - r * 0.12, yy + 3); }
+    c.restore();
+    c.save(); c.translate(x, y);
+    c.strokeStyle = '#fff'; c.lineWidth = 2;
+    for (const a of [-60, -30, -20, -10, 0, 10, 20, 30, 60]) { const t = (a - 90) * D2R; c.beginPath(); c.moveTo(Math.cos(t) * r * 0.95, Math.sin(t) * r * 0.95); c.lineTo(Math.cos(t) * r * (a % 30 ? 0.86 : 0.8), Math.sin(t) * r * (a % 30 ? 0.86 : 0.8)); c.stroke(); }
+    c.rotate(-pl.bank); c.fillStyle = '#fff'; c.beginPath(); c.moveTo(0, -r * 0.78); c.lineTo(-r * 0.06, -r * 0.66); c.lineTo(r * 0.06, -r * 0.66); c.fill();
+    c.restore();
+    c.strokeStyle = '#ffb000'; c.lineWidth = 4; c.beginPath(); c.moveTo(x - r * 0.55, y); c.lineTo(x - r * 0.18, y); c.lineTo(x - r * 0.1, y + r * 0.08); c.moveTo(x + r * 0.55, y); c.lineTo(x + r * 0.18, y); c.lineTo(x + r * 0.1, y + r * 0.08); c.stroke();
+    c.fillStyle = '#ffb000'; c.beginPath(); c.arc(x, y, 3, 0, Math.PI * 2); c.fill();
+  }
+  altimeter(c, x, y, r, pl) {
+    this.face(c, x, y, r);
+    this.ticks(c, x, y, r, 0, Math.PI * 2, 50, 5, i => i < 50 ? i / 5 : '');
+    const ft = pl.pos.y / FT;
+    c.font = F(r * 0.13); c.fillText('ALT', x, y - r * 0.3);
+    c.fillStyle = '#0a0a0a'; c.fillRect(x - r * 0.32, y + r * 0.22, r * 0.64, r * 0.22); c.fillStyle = '#e8e6dc'; c.font = F(r * 0.15, 600); c.fillText(Math.round(ft).toLocaleString('en-US'), x, y + r * 0.38);
+    this.needle(c, x, y, ft / 100000 * Math.PI * 2, r * 0.9, 1.5, '#c8c6bb');
+    this.needle(c, x, y, ft / 10000 * Math.PI * 2, r * 0.5, 4.5);
+    this.needle(c, x, y, ft / 1000 * Math.PI * 2, r * 0.85, 2.5);
+  }
+  turnCoord(c, x, y, r, pl) {
+    this.face(c, x, y, r);
+    const rate = -pl.w.y / D2R; // deg/s yaw (approx)
+    const tilt = Math.max(-40, Math.min(40, rate / 3 * 20)) * D2R;
+    c.strokeStyle = '#fff'; c.lineWidth = 2;
+    for (const a of [-20, 0, 20]) { const t = (a + 90) * D2R; c.beginPath(); c.moveTo(x + Math.cos(t) * r * 0.85, y + Math.sin(t) * r * 0.15 - r * 0.0); }
+    c.font = F(r * 0.14); c.fillStyle = '#fff'; c.textAlign = 'center'; c.fillText('L', x - r * 0.72, y + r * 0.35); c.fillText('R', x + r * 0.72, y + r * 0.35); c.fillText('2 MIN', x, y - r * 0.45);
+    c.beginPath(); c.moveTo(x - r * 0.9, y + r * 0.05); c.lineTo(x - r * 0.7, y + r * 0.05); c.moveTo(x + r * 0.7, y + r * 0.05); c.lineTo(x + r * 0.9, y + r * 0.05);
+    c.moveTo(x - r * 0.84, y + r * 0.34); c.lineTo(x - r * 0.66, y + r * 0.27); c.moveTo(x + r * 0.84, y + r * 0.34); c.lineTo(x + r * 0.66, y + r * 0.27); c.stroke();
+    c.save(); c.translate(x, y); c.rotate(tilt); c.fillStyle = '#fff';
+    c.fillRect(-r * 0.7, -2, r * 1.4, 4); c.beginPath(); c.arc(0, 0, r * 0.1, 0, Math.PI * 2); c.fill(); c.fillRect(-2, -r * 0.22, 4, r * 0.2); c.restore();
+    // inclinometer
+    c.fillStyle = '#d8d4b8'; c.beginPath(); c.ellipse(x, y + r * 0.55, r * 0.5, r * 0.12, 0, 0, Math.PI * 2); c.fill();
+    const ball = Math.max(-1, Math.min(1, -pl.beta * 10)) * r * 0.4;
+    c.fillStyle = '#111'; c.beginPath(); c.arc(x + ball, y + r * 0.55, r * 0.1, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = '#333'; c.beginPath(); c.moveTo(x - r * 0.12, y + r * 0.43); c.lineTo(x - r * 0.12, y + r * 0.67); c.moveTo(x + r * 0.12, y + r * 0.43); c.lineTo(x + r * 0.12, y + r * 0.67); c.stroke();
+  }
+  headingInd(c, x, y, r, pl) {
+    this.face(c, x, y, r);
+    c.save(); c.translate(x, y); c.rotate(-pl.heading * D2R);
+    c.strokeStyle = '#fff'; c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    for (let a = 0; a < 360; a += 5) {
+      const t = (a - 90) * D2R, mj = a % 10 === 0;
+      c.lineWidth = mj ? 2 : 1; c.beginPath(); c.moveTo(Math.cos(t) * r * 0.92, Math.sin(t) * r * 0.92); c.lineTo(Math.cos(t) * r * (mj ? 0.78 : 0.85), Math.sin(t) * r * (mj ? 0.78 : 0.85)); c.stroke();
+      if (a % 30 === 0) { c.save(); c.rotate(a * D2R); c.font = F(r * (a % 90 ? 0.13 : 0.17), 600); c.fillText(a === 0 ? 'N' : a === 90 ? 'E' : a === 180 ? 'S' : a === 270 ? 'W' : a / 10, 0, -r * 0.63); c.restore(); }
+    }
+    if (pl.ap.on) { c.save(); c.rotate(pl.ap.hdg * D2R); c.fillStyle = '#e08a3a'; c.fillRect(-r * 0.08, -r * 0.98, r * 0.16, r * 0.1); c.restore(); }
+    c.restore(); c.textBaseline = 'alphabetic';
+    c.fillStyle = '#ffb000'; c.beginPath(); c.moveTo(x, y - r * 0.95); c.lineTo(x - 6, y - r * 0.8); c.lineTo(x + 6, y - r * 0.8); c.fill();
+    c.strokeStyle = '#ffb000'; c.lineWidth = 2.5; c.beginPath(); c.moveTo(x, y - r * 0.35); c.lineTo(x, y + r * 0.35); c.moveTo(x - r * 0.3, y - r * 0.05); c.lineTo(x + r * 0.3, y - r * 0.05); c.moveTo(x - r * 0.12, y + r * 0.3); c.lineTo(x + r * 0.12, y + r * 0.3); c.stroke();
+  }
+  vsi(c, x, y, r, pl) {
+    this.face(c, x, y, r);
+    const max = pl.spec.mtow > 15000 || pl.spec.mil ? 6000 : 2000, fpm = pl.vel.y / FT * 60;
+    const A = v => -Math.PI / 2 + Math.max(-1, Math.min(1, v / max)) * Math.PI * 0.85;
+    c.strokeStyle = '#fff'; c.fillStyle = '#fff'; c.font = F(r * 0.14); c.textAlign = 'center'; c.textBaseline = 'middle';
+    for (let i = -10; i <= 10; i++) { const a = A(i * max / 10) - Math.PI / 2 + Math.PI / 2, mj = i % 2 === 0; c.lineWidth = mj ? 2 : 1; c.beginPath(); c.moveTo(x + Math.cos(a) * r * 0.92, y + Math.sin(a) * r * 0.92); c.lineTo(x + Math.cos(a) * r * (mj ? 0.76 : 0.84), y + Math.sin(a) * r * (mj ? 0.76 : 0.84)); c.stroke(); if (mj && i % 4 === 0) c.fillText(Math.abs(i * max / 10000), x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.6); }
+    c.textBaseline = 'alphabetic'; c.fillText('VS ×1000', x + r * 0.2, y + r * 0.08);
+    c.fillText('UP', x - r * 0.5, y - r * 0.25); c.fillText('DN', x - r * 0.5, y + r * 0.32);
+    this.needle(c, x, y, A(fpm) + Math.PI / 2, r * 0.85);
+  }
+  gauge(c, x, y, r, label, frac, val, unit) {
+    this.face(c, x, y, r);
+    this.ticks(c, x, y, r, -135 * D2R, 135 * D2R, 10, 2, null);
+    c.strokeStyle = '#e03030'; c.lineWidth = 3; c.beginPath(); c.arc(x, y, r * 0.88, (135 * 0.9 - 90) * D2R, (135 - 90) * D2R); c.stroke();
+    c.fillStyle = '#fff'; c.font = F(r * 0.17); c.textAlign = 'center'; c.fillText(label, x, y - r * 0.3);
+    c.font = F(r * 0.2, 600); c.fillText(val + (unit && unit !== 'kg' ? ' ' + unit : ''), x, y + r * 0.5);
+    this.needle(c, x, y, (-135 + 270 * Math.max(0, Math.min(1.05, frac))) * D2R, r * 0.8);
+  }
+
+  // ---------------- moving map ----------------
+  drawMap(s) {
+    const c = this.m, d = this.dpr, R = 115, pl = s.plane;
+    c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, 230, 230);
+    c.save(); c.beginPath(); c.rect(0, 0, 230, 230); c.clip();
+    c.fillStyle = BOX; c.fillRect(0, 0, 230, 230);
+    const scale = R / (this.mapRange * 1852), hd = pl.heading * D2R;
+    const toMap = (x, z) => { const dx = x - pl.pos.x, dz = z - pl.pos.z; const rx = dx * Math.cos(hd) + dz * Math.sin(hd), rz = -dx * Math.sin(hd) + dz * Math.cos(hd); return [R + rx * scale, R + rz * scale]; };
+    // range rings
+    c.strokeStyle = HAIR; c.lineWidth = 1;
+    c.beginPath(); c.arc(R, R, R / 2, 0, Math.PI * 2); c.stroke();
+    // runways & airports
+    const g = W.toGeo(pl.pos.x, pl.pos.z), seen = new Set();
+    const span = Math.ceil(this.mapRange / 30) + 1;
+    c.font = F(10); c.textAlign = 'left';
+    for (let a = -span; a <= span; a++) for (let o = -span; o <= span; o++) for (const rw of W.runwaysNear(g.lat + a * 0.5, g.lon + o * 0.5)) {
+      if (seen.has(rw)) continue; seen.add(rw);
+      const p1 = W.toLocal(rw.lat1, rw.lon1), p2 = W.toLocal(rw.lat2, rw.lon2);
+      const m1 = toMap(p1.x, p1.z), m2 = toMap(p2.x, p2.z);
+      if (Math.hypot(m1[0] - R, m1[1] - R) > R + 20) continue;
+      c.strokeStyle = rw.grass ? '#8fbf6f' : '#e8e6dc'; c.lineWidth = Math.max(1.5, rw.w * scale);
+      c.beginPath(); c.moveTo(m1[0], m1[1]); c.lineTo(m2[0], m2[1]); c.stroke();
+    }
+    if (this.mapRange <= 80) for (const ap of new Set([...seen].map(r => r.apt))) {
+      const a = W.airports.get(ap); if (!a || a.rws.reduce((m, r) => Math.max(m, r.len), 0) < (this.mapRange > 20 ? 1800 : 900)) continue;
+      const p = W.toLocal(a.lat, a.lon), m = toMap(p.x, p.z);
+      c.fillStyle = '#9fd0ff'; c.fillText(ap, m[0] + 6, m[1] - 4);
+    }
+    // ships, traffic, enemies
+    c.fillStyle = '#6fb0ff';
+    for (const sh of W.allShips()) { const m = toMap(sh.g.position.x, sh.g.position.z); c.fillRect(m[0] - 2, m[1] - 2, 4, 4); }
+    c.fillStyle = '#e8e6dc';
+    for (const t of W.allTraffic()) { const m = toMap(t.pos.x, t.pos.z); c.beginPath(); c.arc(m[0], m[1], 2.5, 0, Math.PI * 2); c.fill(); }
+    if (s.combat) for (const e of s.combat.enemies) if (e.alive) { const m = toMap(e.pos.x, e.pos.z); c.fillStyle = e === s.combat.sel ? '#ffc14d' : '#ff5a4a'; c.beginPath(); c.moveTo(m[0], m[1] - 5); c.lineTo(m[0] + 4, m[1] + 4); c.lineTo(m[0] - 4, m[1] + 4); c.fill(); }
+    c.restore();
+    // own aircraft
+    c.fillStyle = YEL; c.beginPath(); c.moveTo(R, R - 9); c.lineTo(R + 7, R + 7); c.lineTo(R, R + 3); c.lineTo(R - 7, R + 7); c.closePath(); c.fill();
+    // north pointer
+    c.save(); c.translate(R, R); c.rotate(-hd); c.fillStyle = WHITE; c.font = B(13, 700); c.textAlign = 'center'; c.fillText('N', 0, -R / 2 - 6); c.restore();
+    c.fillStyle = 'rgba(11,13,18,0.9)'; c.fillRect(0, 2 * R - 24, 2 * R, 24);
+    c.fillStyle = WHITE; c.font = B(12, 600); c.textAlign = 'left'; c.fillText(this.mapRange + ' nm', 8, 2 * R - 8);
+    c.fillStyle = DIM; c.font = F(11); c.textAlign = 'right'; c.fillText(`${g.lat.toFixed(3)} ${g.lon.toFixed(3)}`, 2 * R - 8, 2 * R - 8);
+  }
+}

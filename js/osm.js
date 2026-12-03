@@ -1,0 +1,651 @@
+// OpenStreetMap scenery: 3D buildings with roof shapes, hangars, roads and cars, trees and forests,
+// and destruction (aircraft and weapons knock down trees and collapse buildings).
+// Only functions touch the imports from world.js (the two modules import each other).
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { carGeometry } from './models.js';
+import { origin, toLocal, lon2tx, lat2ty, ty2lat, tx2lon, heightAt, groundInfo, loadElev, env, runwaysNear } from './world.js';
+
+const D2R = Math.PI / 180, MPD = 6378137 * D2R, BZ = 15;
+const wrapLon = l => ((l + 540) % 360 + 360) % 360 - 180;
+const hash = s => { let h = 2166136261; s = String(s); for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; };
+const OVERPASS = ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter'];
+
+const bTiles = new Map();
+let scene, bGroup, carMesh, cars = [], osmActive = 0, osmNext = 0, osmFail = 0, carDensity = 1, fx = null;
+export function setFx(f) { fx = f; }
+export function setCarDensity(n) { carDensity = n; }
+
+function makeTile(x, y) {
+  const n = ty2lat(y, BZ), s = ty2lat(y + 1, BZ), w = tx2lon(x, BZ), e = tx2lon(x + 1, BZ);
+  return { x, y, k: x + '/' + y, n, s, w, e, clat: (n + s) / 2, clon: (w + e) / 2, st: 0 };
+}
+
+// ---------------- facade atlas ----------------
+// 2x2 cells: 0 residential, 1 glass office, 2 industrial / hangar, 3 brick. One cell = one bay x one floor.
+const STYLE_OFF = [[0, 0.5], [0.5, 0.5], [0, 0], [0.5, 0]];
+let atlas, winAtlas;
+function makeAtlas() {
+  const S = 256, c = document.createElement('canvas'), e = document.createElement('canvas');
+  c.width = c.height = e.width = e.height = S * 2;
+  const x = c.getContext('2d'), w = e.getContext('2d');
+  w.fillStyle = '#000'; w.fillRect(0, 0, S * 2, S * 2);
+  const glow = (gx, gy, gw, gh, col = '#ffcf8a') => { w.fillStyle = col; w.fillRect(gx, gy, gw, gh); };
+  // 0 residential: plaster, window with sill and frame
+  x.fillStyle = '#ffffff'; x.fillRect(0, 0, S, S);
+  x.fillStyle = 'rgba(0,0,0,0.05)'; for (let i = 0; i < 40; i++) x.fillRect(Math.random() * S, Math.random() * S, 3, 3);
+  x.fillStyle = '#d8d8d8'; x.fillRect(58, 66, 140, 118);
+  x.fillStyle = '#4a5866'; x.fillRect(68, 74, 120, 102);
+  x.fillStyle = '#7f93a5'; x.fillRect(68, 74, 120, 30);
+  x.fillStyle = '#e4e4e4'; x.fillRect(125, 74, 6, 102); x.fillRect(50, 184, 156, 10);
+  x.fillStyle = 'rgba(0,0,0,0.12)'; x.fillRect(0, S - 6, S, 6);
+  glow(68, 74, 120, 102);
+  // 1 glass curtain wall
+  const gg = x.createLinearGradient(S, 0, S * 2, S); gg.addColorStop(0, '#5f7a92'); gg.addColorStop(0.5, '#8aa3b8'); gg.addColorStop(1, '#4b6378');
+  x.fillStyle = gg; x.fillRect(S, 0, S, S);
+  x.fillStyle = '#2f3b46'; x.fillRect(S, S - 34, S, 34); x.fillRect(S, 0, 8, S); x.fillRect(S + 124, 0, 6, S - 34);
+  glow(S + 8, 0, 116, S - 34, '#ffe0b0'); glow(S + 130, 0, 126, S - 34, '#fff0d8');
+  // 2 industrial corrugated cladding with a high strip window
+  x.fillStyle = '#ffffff'; x.fillRect(0, S, S, S);
+  for (let i = 0; i < S; i += 16) { x.fillStyle = 'rgba(0,0,0,0.10)'; x.fillRect(i, S, 6, S); x.fillStyle = 'rgba(255,255,255,0.6)'; x.fillRect(i + 7, S, 3, S); }
+  x.fillStyle = '#56636f'; x.fillRect(20, S + 22, S - 40, 26);
+  x.fillStyle = 'rgba(0,0,0,0.18)'; x.fillRect(0, S * 2 - 10, S, 10);
+  glow(20, S + 22, S - 40, 26, '#d8e4ff');
+  // 3 brick with tall window
+  x.fillStyle = '#ffffff'; x.fillRect(S, S, S, S);
+  for (let r = 0; r < 16; r++) for (let k = 0; k < 9; k++) { x.fillStyle = `rgba(90,40,30,${0.05 + Math.random() * 0.12})`; x.fillRect(S + k * 32 - (r % 2) * 16, S + r * 16, 30, 14); }
+  x.fillStyle = '#e8e2d6'; x.fillRect(S + 72, S + 40, 112, 166);
+  x.fillStyle = '#3e4752'; x.fillRect(S + 80, S + 48, 96, 150);
+  x.fillStyle = '#e8e2d6'; x.fillRect(S + 125, S + 48, 6, 150); x.fillRect(S + 80, S + 110, 96, 6);
+  glow(S + 80, S + 48, 96, 150);
+  const mk = cv => { const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t; };
+  atlas = mk(c); winAtlas = mk(e);
+}
+const bUni = { uWin: { value: null }, uNight: { value: 0 } };
+const wallMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+wallMat.onBeforeCompile = sh => {
+  sh.uniforms.uWin = bUni.uWin; sh.uniforms.uNight = bUni.uNight;
+  sh.vertexShader = 'attribute vec2 aoff; attribute float seed; varying vec2 vOff; varying float vSeed;\n' +
+    sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n vOff = aoff; vSeed = seed;');
+  sh.fragmentShader = 'uniform sampler2D uWin; uniform float uNight; varying vec2 vOff; varying float vSeed;\n' + sh.fragmentShader
+    .replace('#include <map_fragment>', `vec2 auv = vOff + (fract(vMapUv) * 0.94 + 0.03) * 0.5;
+      vec2 gdx = dFdx(vMapUv) * 0.47, gdy = dFdy(vMapUv) * 0.47;
+      diffuseColor *= textureGrad(map, auv, gdx, gdy);`)
+    .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      float wr = fract(sin(dot(floor(vMapUv) + vec2(vSeed * 31.0, vSeed * 17.0), vec2(12.9898, 78.233))) * 43758.5453);
+      totalEmissiveRadiance += textureGrad(uWin, auv, gdx, gdy).rgb * uNight * step(0.5, wr) * (0.55 + 0.45 * wr);`);
+};
+const roofMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, flatShading: true });
+let doorMat;
+function makeDoorMat() {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 256; const x = c.getContext('2d');
+  x.fillStyle = '#c9ced3'; x.fillRect(0, 0, 128, 256);
+  for (let i = 0; i < 128; i += 8) { x.fillStyle = 'rgba(0,0,0,0.12)'; x.fillRect(i, 0, 2, 256); }
+  x.fillStyle = '#5a646e'; x.fillRect(0, 0, 3, 256); x.fillStyle = '#2b3138'; x.fillRect(0, 0, 128, 10);
+  x.fillStyle = 'rgba(255,255,255,0.35)'; x.fillRect(10, 40, 108, 18);
+  const t = new THREE.CanvasTexture(c); t.wrapS = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return new THREE.MeshLambertMaterial({ map: t, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 });
+}
+
+const WALLS = { 0: ['#e8e2d4', '#ddd3bf', '#f0ece2', '#d9cbb0', '#c9c2b4', '#e2d9c9', '#cfc7b8', '#e9dfcc'], 1: ['#c8d3dd', '#b9c7d3', '#d2dbe2', '#aebdca'], 2: ['#b9bfc4', '#a9b3bb', '#c4c6c2', '#8f9aa3', '#b7aea0'], 3: ['#b46a52', '#a55a45', '#c07c62', '#9a5240', '#c9a184'] };
+const ROOFS_FLAT = ['#6d6c69', '#5c5b59', '#7c7a76', '#8a8883', '#61656a'];
+const ROOFS_PITCH = ['#8d4a3a', '#7a3f33', '#5a5d62', '#4a4d52', '#9a5a42', '#6e5a4c'];
+const HOUSE = /^(house|detached|semidetached_house|bungalow|terrace|residential|farm|cabin|hut|shed|garage|villa|static_caravan)$/;
+function bldHeight(t, r) {
+  if (t.height) { const h = parseFloat(t.height); if (h > 0) return h; }
+  if (t['building:levels']) { const l = parseFloat(t['building:levels']); if (l > 0) return l * 3.1 + 1.2; }
+  const b = t.building;
+  if (b === 'house' || b === 'detached' || b === 'semidetached_house' || b === 'bungalow' || b === 'terrace') return 5.5 + r * 2.5;
+  if (b === 'garage' || b === 'shed' || b === 'garages' || b === 'roof' || b === 'hut' || b === 'carport') return 2.8 + r;
+  if (b === 'apartments') return 12 + r * 14;
+  if (b === 'commercial' || b === 'office' || b === 'retail') return 10 + r * 20;
+  if (b === 'industrial' || b === 'warehouse') return 8 + r * 5;
+  if (b === 'hangar' || t.aeroway === 'hangar') return 12 + r * 8;
+  if (b === 'church' || b === 'cathedral') return 16 + r * 14;
+  return 5 + r * 6;
+}
+function styleOf(t, h, r) {
+  const b = t.building || '';
+  if (b === 'hangar' || t.aeroway === 'hangar' || /industrial|warehouse|manufacture|garage|garages|shed|service|storage_tank|hangar|farm_auxiliary|barn/.test(b)) return 2;
+  if ((/office|commercial|retail/.test(b) && h > 14) || h > 40) return 1;
+  if (/church|cathedral|school|university|civic|public|train_station/.test(b) || (t.historic) || r < 0.15) return 3;
+  return 0;
+}
+
+// ---------------- polygon helpers ----------------
+function area2(p) { let a = 0; for (let i = 0; i < p.length; i++) { const q = p[(i + 1) % p.length]; a += p[i][0] * q[1] - q[0] * p[i][1]; } return a; }
+function inPoly(x, z, p) { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) { if (((p[i][1] > z) !== (p[j][1] > z)) && (x < (p[j][0] - p[i][0]) * (z - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0])) c = !c; } return c; }
+function obb(p) { // minimum-area rectangle over edge directions
+  let best = null;
+  for (let i = 0; i < p.length; i++) {
+    const q = p[(i + 1) % p.length], dx = q[0] - p[i][0], dz = q[1] - p[i][1], L = Math.hypot(dx, dz); if (L < 0.5) continue;
+    const ux = dx / L, uz = dz / L;
+    let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
+    for (const s of p) { const a = s[0] * ux + s[1] * uz, b = -s[0] * uz + s[1] * ux; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); }
+    const ar = (a1 - a0) * (b1 - b0);
+    if (!best || ar < best.ar) best = { ar, ux, uz, a0, a1, b0, b1 };
+  }
+  if (!best) return null;
+  let { ux, uz, a0, a1, b0, b1 } = best;
+  if (b1 - b0 > a1 - a0) { [ux, uz] = [-uz, ux]; [a0, a1, b0, b1] = [b0, b1, -a1, -a0]; } // u = long axis
+  const ca = (a0 + a1) / 2, cb = (b0 + b1) / 2;
+  return { ux, uz, L: a1 - a0, W: b1 - b0, cx: ca * ux - cb * uz, cz: ca * uz + cb * ux, ar: best.ar };
+}
+
+// geometry accumulators
+class Acc {
+  constructor(uv) { this.p = []; this.n = []; this.c = []; if (uv) { this.u = []; this.o = []; this.s = []; } }
+  tri(a, b, c, col, ref, uva, uvb, uvc, off, seed) {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+    if (ref && nx * ref[0] + ny * ref[1] + nz * ref[2] < 0) { [b, c] = [c, b]; [uvb, uvc] = [uvc, uvb]; nx = -nx; ny = -ny; nz = -nz; }
+    this.p.push(...a, ...b, ...c);
+    for (let k = 0; k < 3; k++) { this.n.push(nx, ny, nz); this.c.push(col.r, col.g, col.b); }
+    if (this.u) { this.u.push(...uva, ...uvb, ...uvc); for (let k = 0; k < 3; k++) { this.o.push(off[0], off[1]); this.s.push(seed); } }
+  }
+  get count() { return this.p.length / 3; }
+  mesh(mat) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
+    if (this.u) { g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2)); g.setAttribute('aoff', new THREE.Float32BufferAttribute(this.o, 2)); g.setAttribute('seed', new THREE.Float32BufferAttribute(this.s, 1)); }
+    g.computeBoundingSphere(); const m = new THREE.Mesh(g, mat); return m;
+  }
+}
+const col = new THREE.Color(), col2 = new THREE.Color();
+
+// wall quad from a to b (x,z), y0..y1, with outward normal o
+function wallQuad(W, a, b, y0, y1, o, bay, floor, style, seed, c) {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]); if (len < 0.3) return;
+  const u1 = Math.max(1, Math.round(len / bay)), v0 = 0, v1 = Math.max(0.5, (y1 - y0) / floor);
+  const off = STYLE_OFF[style], ref = [o[0], 0, o[1]];
+  W.tri([a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y1, b[1]], c, ref, [0, v0], [u1, v0], [u1, v1], off, seed);
+  W.tri([a[0], y0, a[1]], [b[0], y1, b[1]], [a[0], y1, a[1]], c, ref, [0, v0], [u1, v1], [0, v1], off, seed);
+}
+
+// ---------------- buildings ----------------
+function addBuilding(t, el, pts, tg, Wl, Rf, Dr, ctx) {
+  if (area2(pts) > 0) pts.reverse(); // clockwise in x,z → outward normal (-dz, dx)
+  let cx = 0, cz = 0; for (const p of pts) { cx += p[0]; cz += p[1]; } cx /= pts.length; cz /= pts.length;
+  let rad = 0; for (const p of pts) rad = Math.max(rad, Math.hypot(p[0] - cx, p[1] - cz));
+  if (rad > 450 || rad < 1.2) return;
+  const r = hash(el.id), hangar = tg.building === 'hangar' || tg.aeroway === 'hangar';
+  let h = Math.min(600, bldHeight(tg, r));
+  const g = ctx.geo(cx, cz), base = heightAt(g.lat, g.lon);
+  const minH = parseFloat(tg.min_height) || 0;
+  const style = styleOf(tg, h, r);
+  const areaM = Math.abs(area2(pts)) / 2, ob = pts.length <= 12 ? obb(pts) : null;
+  const rect = ob && areaM / ob.ar > 0.84;
+  // roof shape
+  let shape = tg['roof:shape'] || '';
+  if (!shape) {
+    if (hangar && rect) shape = 'round';
+    else if (HOUSE.test(tg.building || '') && rect && areaM < 450 && h < 14) shape = r < 0.55 ? 'gabled' : 'hipped';
+    else if (HOUSE.test(tg.building || '') && areaM < 250 && pts.length <= 8) shape = 'pyramidal';
+    else shape = 'flat';
+  }
+  if (shape !== 'flat' && !ob) shape = 'flat';
+  const roofH = shape === 'flat' ? 0 : parseFloat(tg['roof:height']) || Math.min(shape === 'round' ? ob.W * 0.22 : 5, ob.W * (shape === 'round' ? 0.22 : 0.38));
+  const eave = (tg.height && shape !== 'flat') ? Math.max(2.5, h - roofH) : h;
+  const y0 = base - 2 + minH, y1 = base + eave, top = y1 + roofH;
+  const palette = WALLS[style];
+  const bc = tg['building:colour'];
+  col.set(bc && /^#?[0-9a-f]{6}$/i.test(bc) ? (bc[0] === '#' ? bc : '#' + bc) : palette[Math.floor(hash(el.id + 'w') * palette.length)]);
+  const wallCol = col.clone();
+  const bay = style === 2 ? 7 : style === 1 ? 3.2 : 3.6, floor = style === 2 ? Math.max(4, eave) : 3.2;
+  const seed = r;
+  const ws = Wl.count, rs = Rf.count;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1;
+    wallQuad(Wl, a, b, y0, y1, [-dz / L, dx / L], bay, floor, style, seed, wallCol);
+  }
+  const up = [0, 1, 0];
+  const roofCol = col2.set(shape === 'flat' ? ROOFS_FLAT[Math.floor(hash(el.id + 'r') * ROOFS_FLAT.length)] : ROOFS_PITCH[Math.floor(hash(el.id + 'r') * ROOFS_PITCH.length)]).clone();
+  if (tg['roof:colour'] && /^#?[0-9a-f]{6}$/i.test(tg['roof:colour'])) roofCol.set(tg['roof:colour'][0] === '#' ? tg['roof:colour'] : '#' + tg['roof:colour']);
+  if (shape === 'flat') {
+    const v2 = pts.map(p => new THREE.Vector2(p[0], p[1]));
+    let tris = []; try { tris = THREE.ShapeUtils.triangulateShape(v2, []); } catch (e) { tris = []; }
+    for (const tr of tris) Rf.tri([pts[tr[0]][0], y1, pts[tr[0]][1]], [pts[tr[1]][0], y1, pts[tr[1]][1]], [pts[tr[2]][0], y1, pts[tr[2]][1]], roofCol, up);
+    // parapet and rooftop plant on bigger buildings
+    if (eave > 7 && style !== 2) {
+      const pc = wallCol.clone().multiplyScalar(0.82);
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1, o = [-dz / L, 0, dx / L];
+        Rf.tri([a[0], y1, a[1]], [b[0], y1, b[1]], [b[0], y1 + 0.9, b[1]], pc, o); Rf.tri([a[0], y1, a[1]], [b[0], y1 + 0.9, b[1]], [a[0], y1 + 0.9, a[1]], pc, o);
+      }
+    }
+    if (areaM > 500 && style !== 0) {
+      const n = Math.min(5, Math.floor(areaM / 600) + 1), hc = new THREE.Color('#9da3a8');
+      let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9; for (const p of pts) { minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); minz = Math.min(minz, p[1]); maxz = Math.max(maxz, p[1]); }
+      for (let i = 0, tries = 0; i < n && tries < 20; tries++) {
+        const x = minx + hash(el.id + 'x' + tries) * (maxx - minx), z = minz + hash(el.id + 'z' + tries) * (maxz - minz); if (!inPoly(x, z, pts)) continue;
+        const s = 2 + hash(el.id + 's' + tries) * 3, hh = 1.2 + hash(el.id + 'h' + tries) * 1.8; boxInto(Rf, x, y1, z, s, hh, s * 0.7, hc); i++;
+      }
+    }
+  } else {
+    const { ux, uz, L, W, cx: ox, cz: oz } = ob, o = 0.35;
+    const P = (a, b, y) => [ox + a * ux - b * uz, y, oz + a * uz + b * ux];
+    const hl = L / 2 + o, hw = W / 2 + o;
+    if (shape === 'gabled' || shape === 'hipped') {
+      const ins = shape === 'hipped' ? Math.min(W / 2, L / 2 - 0.5) : 0;
+      const A = P(-hl, -hw, y1), B = P(hl, -hw, y1), C = P(hl, hw, y1), D = P(-hl, hw, y1), R1 = P(-L / 2 + ins, 0, top), R2 = P(L / 2 - ins, 0, top);
+      const sN = [-uz * -1 * -1, 0.6, 0], dn = (v) => v; // refs computed per face below
+      const nrm = (a, b) => [-(b * -uz) * 0 + 0, 1, 0]; // upward-biased refs are enough for sloped faces
+      const sideA = [uz * 1, 0.8, -ux * 1], sideB = [-uz, 0.8, ux];
+      Rf.tri(A, B, R2, roofCol, [-(-uz), 0.8, -ux].map((v, i) => i === 0 ? uz : v)); Rf.tri(A, R2, R1, roofCol, [uz, 0.8, -ux]);
+      Rf.tri(C, D, R1, roofCol, [-uz, 0.8, ux]); Rf.tri(C, R1, R2, roofCol, [-uz, 0.8, ux]);
+      if (shape === 'hipped') { Rf.tri(D, A, R1, roofCol, [-ux, 0.8, -uz]); Rf.tri(B, C, R2, roofCol, [ux, 0.8, uz]); }
+      else { // gable ends in wall colour
+        const ge = wallCol.clone().multiplyScalar(0.95);
+        Rf.tri(P(-L / 2, -W / 2, y1), P(-L / 2, W / 2, y1), P(-L / 2, 0, top), ge, [-ux, 0, -uz]);
+        Rf.tri(P(L / 2, -W / 2, y1), P(L / 2, W / 2, y1), P(L / 2, 0, top), ge, [ux, 0, uz]);
+      }
+      void sN; void dn; void nrm; void sideA; void sideB;
+    } else if (shape === 'pyramidal') {
+      const apex = [cx, top, cz];
+      for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; Rf.tri([a[0], y1, a[1]], [b[0], y1, b[1]], apex, roofCol, [(a[0] + b[0]) / 2 - cx, 1, (a[1] + b[1]) / 2 - cz]); }
+    } else { // round: barrel vault across the short side, extruded along the long axis (hangars)
+      const seg = 10, rc = col2.set('#aab2b8').clone();
+      for (let i = 0; i < seg; i++) {
+        const t0 = i / seg, t1 = (i + 1) / seg, b0 = -hw + 2 * hw * t0, b1 = -hw + 2 * hw * t1;
+        const yA = y1 + roofH * Math.sin(Math.PI * t0), yB = y1 + roofH * Math.sin(Math.PI * t1);
+        const n = [-(Math.cos(Math.PI * (t0 + t1) / 2)) * -uz * 0 + 0, 1, 0];
+        const q = [P(-hl, b0, yA), P(hl, b0, yA), P(hl, b1, yB), P(-hl, b1, yB)];
+        const bn = Math.cos(Math.PI * (t0 + t1) / 2); const ref = [-uz * -bn * -1, Math.sin(Math.PI * (t0 + t1) / 2) + 0.2, ux * -bn * -1];
+        Rf.tri(q[0], q[1], q[2], rc, ref); Rf.tri(q[0], q[2], q[3], rc, ref); void n;
+        // arched end walls
+        for (const e of [-1, 1]) Rf.tri(P(e * L / 2, b0, y1), P(e * L / 2, b1, y1), P(e * L / 2, (b0 + b1) / 2, (yA + yB) / 2), wallCol, [e * ux, 0, e * uz]),
+          Rf.tri(P(e * L / 2, b0, y1), P(e * L / 2, (b0 + b1) / 2, (yA + yB) / 2), P(e * L / 2, b0, yA), wallCol, [e * ux, 0, e * uz]),
+          Rf.tri(P(e * L / 2, b1, y1), P(e * L / 2, b1, yB), P(e * L / 2, (b0 + b1) / 2, (yA + yB) / 2), wallCol, [e * ux, 0, e * uz]);
+      }
+    }
+    if (hangar) hangarDoor(Dr, ob, base, y1, ctx);
+  }
+  t.blds.push({ x: cx, z: cz, r: rad, top, base, pts, ws, wn: Wl.count - ws, rs, rn: Rf.count - rs, alive: true, col: wallCol, hangar });
+}
+function boxInto(A, x, y, z, w, h, d, c) {
+  const X0 = x - w / 2, X1 = x + w / 2, Z0 = z - d / 2, Z1 = z + d / 2, Y1 = y + h;
+  const q = (a, b, cc, dd, n) => { A.tri(a, b, cc, c, n); A.tri(a, cc, dd, c, n); };
+  q([X0, Y1, Z0], [X1, Y1, Z0], [X1, Y1, Z1], [X0, Y1, Z1], [0, 1, 0]);
+  q([X0, y, Z0], [X1, y, Z0], [X1, Y1, Z0], [X0, Y1, Z0], [0, 0, -1]); q([X0, y, Z1], [X1, y, Z1], [X1, Y1, Z1], [X0, Y1, Z1], [0, 0, 1]);
+  q([X0, y, Z0], [X0, y, Z1], [X0, Y1, Z1], [X0, Y1, Z0], [-1, 0, 0]); q([X1, y, Z0], [X1, y, Z1], [X1, Y1, Z1], [X1, Y1, Z0], [1, 0, 0]);
+}
+// hangar door on the long side that faces the nearest runway
+function hangarDoor(Dr, ob, base, y1, ctx) {
+  const { ux, uz, L, W, cx, cz } = ob;
+  let side = 1;
+  const g = ctx.geo(cx, cz), rws = runwaysNear(g.lat, g.lon);
+  if (rws.length) {
+    let best = null, bd = 1e9;
+    for (const rw of rws) { const p = ctx.local((rw.lat1 + rw.lat2) / 2, (rw.lon1 + rw.lon2) / 2), d = Math.hypot(p[0] - cx, p[1] - cz); if (d < bd) { bd = d; best = p; } }
+    if (best) side = ((best[0] - cx) * -uz + (best[1] - cz) * ux) >= 0 ? 1 : -1;
+  }
+  const b = side * (W / 2 + 0.15), dl = L * 0.86, dh = Math.min(y1 - base - 0.5, Math.max(6, (y1 - base) * 0.82));
+  const P = (a, y) => [cx + a * ux - b * uz, y, cz + a * uz + b * ux];
+  const A = P(-dl / 2, base), B = P(dl / 2, base), C = P(dl / 2, base + dh), D = P(-dl / 2, base + dh);
+  const rep = dl / 10;
+  Dr.p.push(...A, ...B, ...C, ...A, ...C, ...D);
+  const nx = -uz * side, nz = ux * side; for (let k = 0; k < 6; k++) Dr.n.push(nx, 0, nz);
+  Dr.uv.push(0, 0, rep, 0, rep, 1, 0, 0, rep, 1, 0, 1);
+}
+
+// ---------------- trees ----------------
+let treeGeo;
+function treeGeometries() {
+  if (treeGeo) return treeGeo;
+  const vc = (g, c) => { g = g.index ? g.toNonIndexed() : g; const n = g.attributes.position.count, a = new Float32Array(n * 3), cc = new THREE.Color(c); for (let i = 0; i < n; i++) { a[i * 3] = cc.r; a[i * 3 + 1] = cc.g; a[i * 3 + 2] = cc.b; } g.setAttribute('color', new THREE.BufferAttribute(a, 3)); if (g.attributes.uv) g.deleteAttribute('uv'); return g; };
+  const trunk = (r, h) => vc(new THREE.CylinderGeometry(r * 0.7, r, h, 6).translate(0, h / 2, 0), '#5a4330');
+  const con = [trunk(0.035, 0.3)];
+  [[0.3, 0.42, 0.22], [0.24, 0.36, 0.45], [0.16, 0.32, 0.68]].forEach(([r, h, y]) => con.push(vc(new THREE.ConeGeometry(r, h, 8).translate(0, y + h / 2 - 0.08, 0), '#2f5a33')));
+  const crown = new THREE.IcosahedronGeometry(0.34, 1); const p = crown.attributes.position;
+  for (let i = 0; i < p.count; i++) { const k = 0.85 + Math.sin(i * 12.9898) * 0.15; p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * 0.85, p.getZ(i) * k); }
+  const brd = [trunk(0.045, 0.45), vc(crown.translate(0, 0.64, 0), '#4b7a36'), vc(new THREE.IcosahedronGeometry(0.2, 0).translate(0.16, 0.52, 0.08), '#557f3a')];
+  treeGeo = [mergeGeometries(con), mergeGeometries(brd)];
+  for (const g of treeGeo) g.computeVertexNormals();
+  return treeGeo;
+}
+const treeMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+let treesOn = true;
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _ax = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
+function scatterTrees(t, els, ctx) {
+  const list = [], cap = 2400;
+  const blds = t.blds, cell = 24, grid = new Map();
+  for (const b of blds) { const r = b.r + 3; for (let x = Math.floor((b.x - r) / cell); x <= Math.floor((b.x + r) / cell); x++) for (let z = Math.floor((b.z - r) / cell); z <= Math.floor((b.z + r) / cell); z++) { const k = x + ',' + z; (grid.get(k) || grid.set(k, []).get(k)).push(b); } }
+  const blocked = (x, z) => { const a = grid.get(Math.floor(x / cell) + ',' + Math.floor(z / cell)); if (!a) return false; for (const b of a) if (Math.hypot(x - b.x, z - b.z) < b.r + 2.5) return true; return false; };
+  const half = { w: (t.e - t.w) * MPD * Math.cos(t.clat * D2R) / 2, h: (t.n - t.s) * MPD / 2 };
+  const add = (x, z, kind, h) => {
+    if (list.length >= cap || Math.abs(x) > half.w || Math.abs(z) > half.h || blocked(x, z)) return;
+    const g = ctx.geo(x, z), gi = groundInfo(g.lat, g.lon);
+    if (gi.rw || gi.water || gi.raw < 0.3) return;
+    list.push({ x, z, y: gi.h - 0.3, h, kind, alive: true, r: h * 0.28 });
+  };
+  for (const el of els) {
+    const tg = el.tags || {};
+    if (el.type === 'node' && tg.natural === 'tree') { const p = ctx.local(el.lat, el.lon); add(p[0], p[1], hash(el.id) < 0.25 ? 0 : 1, 7 + hash(el.id + 'h') * 9); continue; }
+    if (el.type !== 'way' || !el.geometry) continue;
+    const forest = tg.landuse === 'forest' || tg.natural === 'wood', park = tg.leisure === 'park' || tg.leisure === 'garden', res = tg.landuse === 'residential', scrub = tg.natural === 'scrub';
+    if (tg.natural === 'tree_row') {
+      const g = el.geometry.map(n => ctx.local(n.lat, n.lon));
+      for (let i = 0; i + 1 < g.length; i++) { const L = Math.hypot(g[i + 1][0] - g[i][0], g[i + 1][1] - g[i][1]); for (let s = 0; s < L; s += 9) { const f = s / L; add(g[i][0] + (g[i + 1][0] - g[i][0]) * f, g[i][1] + (g[i + 1][1] - g[i][1]) * f, 1, 8 + hash(el.id + s) * 6); } }
+      continue;
+    }
+    if (!(forest || park || res || scrub) || el.geometry.length < 4) continue;
+    const poly = el.geometry.map(n => ctx.local(n.lat, n.lon));
+    let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9; for (const p of poly) { minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); minz = Math.min(minz, p[1]); maxz = Math.max(maxz, p[1]); }
+    minx = Math.max(minx, -half.w); maxx = Math.min(maxx, half.w); minz = Math.max(minz, -half.h); maxz = Math.min(maxz, half.h);
+    if (maxx <= minx || maxz <= minz) continue;
+    const per = forest ? 110 : park ? 380 : scrub ? 500 : 1100, area = (maxx - minx) * (maxz - minz);
+    const n = Math.min(cap - list.length, Math.floor(area / per)), conifer = tg.leaf_type === 'needleleaved' ? 0.9 : tg.leaf_type === 'broadleaved' ? 0.05 : forest ? 0.4 : 0.15;
+    let rnd = hash(el.id) * 1e6;
+    const R = () => { rnd = (rnd * 16807) % 2147483647; return rnd / 2147483647; };
+    for (let i = 0; i < n; i++) {
+      const x = minx + R() * (maxx - minx), z = minz + R() * (maxz - minz);
+      if (!inPoly(x, z, poly)) continue;
+      const k = R() < conifer ? 0 : 1, h = scrub ? 2 + R() * 2 : (forest ? 11 : 7) + R() * (forest ? 12 : 8);
+      add(x, z, k, h);
+    }
+  }
+  t.trees = list;
+  if (!list.length) return;
+  const [cg, bg] = treeGeometries();
+  t.treeMesh = [0, 1].map(kind => {
+    const these = list.filter(q => q.kind === kind); if (!these.length) return null;
+    const m = new THREE.InstancedMesh(kind ? bg : cg, treeMat, these.length);
+    these.forEach((q, i) => {
+      q.idx = i; q.mesh = m;
+      const s = q.h, rot = hash(q.x * 7 + q.z) * 6.28;
+      _q.setFromAxisAngle(_up, rot); _m.compose(_v.set(q.x, q.y, q.z), _q, _s.set(s * (0.85 + hash(q.z) * 0.3), s, s * (0.85 + hash(q.x) * 0.3)));
+      m.setMatrixAt(i, _m);
+      const tint = 0.78 + hash(q.x + q.z * 3) * 0.4; m.setColorAt(i, col.setRGB(tint * (0.9 + hash(q.x) * 0.2), tint, tint * (0.85 + hash(q.z) * 0.2)));
+      q.rot = rot;
+    });
+    m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere(); t.group.add(m); return m;
+  }).filter(Boolean);
+}
+
+// ---------------- tiles ----------------
+async function fetchOSM(t) {
+  const bb = `${t.s},${t.w},${t.n},${t.e}`;
+  const q = `[out:json][timeout:40];(way["building"](${bb});way["aeroway"="hangar"](${bb});way["highway"~"^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|motorway_link|trunk_link|primary_link)$"](${bb}););out geom qt;` +
+    `(way["landuse"~"^(forest|residential)$"](${bb});way["natural"~"^(wood|tree_row|scrub)$"](${bb});way["leisure"~"^(park|garden)$"](${bb});node["natural"="tree"](${bb}););out geom qt;`;
+  // cached responses make revisited areas appear instantly and spare the public servers
+  const key = 'https://osm-cache.local/v1?' + encodeURIComponent(bb);
+  let cache = null;
+  try { cache = await caches.open('fs-osm'); const hit = await cache.match(key); if (hit) return hit.json(); } catch (e) { cache = null; }
+  const url = OVERPASS[osmFail % OVERPASS.length];
+  const ac = new AbortController(), to = setTimeout(() => ac.abort(), 50000);
+  let r;
+  try { r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ac.signal }); }
+  finally { clearTimeout(to); }
+  if (!r.ok) { const e = new Error('overpass ' + r.status); e.status = r.status; throw e; }
+  const txt = await r.text();
+  if (cache) cache.put(key, new Response(txt, { headers: { 'Content-Type': 'application/json' } })).catch(() => {});
+  return JSON.parse(txt);
+}
+async function loadBTile(t) {
+  t.st = 1; osmActive++;
+  try {
+    await loadElev(12, Math.floor(lon2tx(t.clon, 12)), Math.floor(lat2ty(t.clat, 12)), 0);
+    const js = await fetchOSM(t);
+    if (t.st === -1) return;
+    buildBTile(t, js.elements || []);
+    t.st = 2;
+  } catch (e) { if (t.st !== -1) t.st = 0; osmFail++; osmNext = performance.now() + (e.status === 429 ? 15000 : 4000) + Math.random() * 3000; }
+  finally { osmActive--; }
+}
+function tileCtx(t) {
+  const cs = Math.cos(t.clat * D2R);
+  return { local: (la, lo) => [wrapLon(lo - t.clon) * MPD * cs, -(la - t.clat) * MPD], geo: (x, z) => ({ lat: t.clat - z / MPD, lon: t.clon + x / (MPD * cs) }) };
+}
+function buildBTile(t, els) {
+  if (!atlas) { makeAtlas(); wallMat.map = atlas; bUni.uWin.value = winAtlas; wallMat.needsUpdate = true; doorMat = makeDoorMat(); }
+  const ctx = tileCtx(t);
+  const Wl = new Acc(true), Rf = new Acc(false), Dr = { p: [], n: [], uv: [] };
+  t.blds = []; t.roads = []; t.group = new THREE.Group();
+  const seen = new Set();
+  for (const el of els) {
+    if (el.type !== 'way' || !el.geometry || !el.tags) continue;
+    const tg = el.tags;
+    if (tg.building || tg.aeroway === 'hangar') {
+      if (seen.has(el.id)) continue; seen.add(el.id);
+      const g = el.geometry; if (g.length < 4) continue;
+      const c0 = g[0]; if (c0.lat > t.n || c0.lat <= t.s || c0.lon < t.w || c0.lon >= t.e) continue; // owned by the tile holding its first node
+      const pts = []; for (let i = 0; i < g.length - 1; i++) pts.push(ctx.local(g[i].lat, g[i].lon));
+      addBuilding(t, el, pts, tg, Wl, Rf, Dr, ctx);
+    } else if (tg.highway) {
+      const g = el.geometry; if (g.length < 2) continue;
+      const pts = g.map(n => ctx.local(n.lat, n.lon)), hs = g.map(n => heightAt(n.lat, n.lon));
+      const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+      const hw = tg.highway, sp = /motorway|trunk/.test(hw) ? 30 : /primary|secondary/.test(hw) ? 17 : 11;
+      t.roads.push({ pts, hs, cum, len: cum[cum.length - 1], sp, oneway: tg.oneway === 'yes' || /motorway/.test(hw), w: /motorway|trunk/.test(hw) ? 3 : 1 });
+    }
+  }
+  if (Wl.count) { t.wallMesh = Wl.mesh(wallMat); t.group.add(t.wallMesh); }
+  if (Rf.count) { t.roofMesh = Rf.mesh(roofMat); t.group.add(t.roofMesh); }
+  if (Dr.p.length) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(Dr.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(Dr.n, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(Dr.uv, 2));
+    t.group.add(new THREE.Mesh(g, doorMat));
+  }
+  scatterTrees(t, els, ctx);
+  bGroup.add(t.group);
+  placeBTile(t);
+  spawnCars(t);
+}
+function placeBTile(t) { const c = toLocal(t.clat, t.clon); t.ax = c.x; t.az = c.z; if (t.group) t.group.position.set(c.x, 0, c.z); t.over = origin.ver; }
+function disposeBTile(t) {
+  t.st = -1; bTiles.delete(t.k);
+  if (t.group) { bGroup.remove(t.group); t.group.traverse(o => { if (o.geometry && o.geometry !== treeGeo?.[0] && o.geometry !== treeGeo?.[1]) o.geometry.dispose(); }); }
+  cars = cars.filter(c => c.t !== t);
+  falling = falling.filter(f => f.t !== t);
+}
+
+// ---------------- cars ----------------
+const CARCOLS = ['#e8e8e8', '#1c1c1c', '#7a7f85', '#a32020', '#203c78', '#c9c9c4', '#3d4a3d', '#8a6d3b', '#5b5f66', '#f0f0ea', '#16324f'];
+function spawnCars(t) {
+  if (!t.roads.length || !carDensity) return;
+  const total = t.roads.reduce((s, r) => s + r.len * r.w, 0);
+  const n = Math.min(160 * carDensity, Math.floor(total / (320 / carDensity)));
+  for (let i = 0; i < n && cars.length < 2400; i++) {
+    let x = Math.random() * total, road = t.roads[0];
+    for (const r of t.roads) { x -= r.len * r.w; if (x <= 0) { road = r; break; } }
+    if (road.len < 30) continue;
+    cars.push({ t, road, s: Math.random() * road.len, dir: road.oneway || Math.random() < 0.5 ? 1 : -1, sp: road.sp * (0.7 + Math.random() * 0.5), seg: 0, col: new THREE.Color(CARCOLS[Math.floor(Math.random() * CARCOLS.length)]) });
+  }
+}
+const _cq = new THREE.Quaternion(), _cs = new THREE.Vector3(1, 1, 1);
+function updateCars(dt, camPos) {
+  let n = 0;
+  for (const c of cars) {
+    const r = c.road;
+    c.s += c.dir * c.sp * dt;
+    if (c.s > r.len) { if (r.oneway) c.s = 0; else { c.s = r.len; c.dir = -1; } }
+    else if (c.s < 0) { c.s = 0; c.dir = 1; }
+    let i = Math.min(c.seg, r.pts.length - 2);
+    while (i < r.pts.length - 2 && r.cum[i + 1] < c.s) i++;
+    while (i > 0 && r.cum[i] > c.s) i--;
+    c.seg = i;
+    const a = r.pts[i], b = r.pts[i + 1], sl = r.cum[i + 1] - r.cum[i] || 1, f = (c.s - r.cum[i]) / sl;
+    const dx = (b[0] - a[0]) / sl * c.dir, dz = (b[1] - a[1]) / sl * c.dir;
+    const lane = r.oneway ? 0 : 2.0;
+    const x = c.t.ax + a[0] + (b[0] - a[0]) * f - dz * lane, z = c.t.az + a[1] + (b[1] - a[1]) * f + dx * lane;
+    if (Math.abs(x - camPos.x) > 9000 || Math.abs(z - camPos.z) > 9000) continue;
+    const y = r.hs[i] + (r.hs[i + 1] - r.hs[i]) * f + 0.05;
+    _cq.setFromAxisAngle(_up, Math.atan2(-dx, -dz));
+    _m.compose(_v.set(x, y, z), _cq, _cs);
+    carMesh.setMatrixAt(n, _m); carMesh.setColorAt(n, c.col); n++;
+    if (n >= 2400) break;
+  }
+  carMesh.count = n; carMesh.instanceMatrix.needsUpdate = true; if (carMesh.instanceColor) carMesh.instanceColor.needsUpdate = true;
+}
+
+// ---------------- destruction ----------------
+let falling = [], collapsing = [], debris = [], debrisMesh;
+const DMAX = 700;
+function spawnDebris(p, n, c, speed, size) {
+  for (let i = 0; i < n; i++) {
+    if (debris.length >= DMAX) debris.shift();
+    const v = new THREE.Vector3((Math.random() - 0.5) * speed, Math.random() * speed * 0.8 + 2, (Math.random() - 0.5) * speed);
+    debris.push({ p: p.clone().add(new THREE.Vector3((Math.random() - 0.5) * size, Math.random() * size * 0.5, (Math.random() - 0.5) * size)), v, q: new THREE.Quaternion().random(), av: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(6), s: new THREE.Vector3(0.4 + Math.random() * 1.6, 0.2 + Math.random() * 0.8, 0.4 + Math.random() * 1.4).multiplyScalar(Math.max(0.4, size / 10)), g: p.y - size, c: c.clone().multiplyScalar(0.7 + Math.random() * 0.4), life: 25 + Math.random() * 10 });
+  }
+}
+export function breakTree(t, q, dir) {
+  if (!q.alive) return; q.alive = false;
+  const d = dir ? new THREE.Vector3(dir.x, 0, dir.z) : new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5);
+  if (d.lengthSq() < 1e-6) d.set(1, 0, 0); d.normalize();
+  falling.push({ t, q, ax: new THREE.Vector3(d.z, 0, -d.x), a: 0, w: 0.4 + Math.random() * 0.4 });
+  const wp = new THREE.Vector3(t.ax + q.x, q.y + q.h * 0.6, t.az + q.z);
+  if (fx) fx.splinter(wp, q.h);
+}
+export function breakBuilding(t, b, impact) {
+  if (!b.alive) return; b.alive = false;
+  const save = (m, s, n) => { if (!m || !n) return null; const a = m.geometry.attributes.position.array; return a.slice(s * 3, (s + n) * 3); };
+  collapsing.push({ t, b, k: 0, wy: save(t.wallMesh, b.ws, b.wn), ry: save(t.roofMesh, b.rs, b.rn) });
+  const h = b.top - b.base, c = new THREE.Vector3(t.ax + b.x, b.base + h * 0.5, t.az + b.z);
+  spawnDebris(c, Math.min(80, 12 + Math.floor(b.r * h / 15)), b.col, 14 + (impact || 0) * 0.15, Math.min(30, b.r));
+  if (fx) fx.dust(c, b.r, h);
+}
+function updateDestruction(dt) {
+  for (const f of falling) {
+    f.w += dt * (1.5 + f.a * 4); f.a = Math.min(1.45, f.a + f.w * dt);
+    const q = f.q, s = q.h;
+    _q.setFromAxisAngle(f.ax, f.a).multiply(new THREE.Quaternion().setFromAxisAngle(_up, q.rot));
+    _m.compose(_v.set(q.x, q.y, q.z), _q, _s.set(s, s, s)); q.mesh.setMatrixAt(q.idx, _m); q.mesh.instanceMatrix.needsUpdate = true;
+    if (f.a >= 1.45) f.done = true;
+  }
+  falling = falling.filter(f => !f.done);
+  for (const c of collapsing) {
+    c.k = Math.min(1, c.k + dt / 2.2);
+    const e = 1 - (1 - c.k) ** 2, s = 1 - e * 0.94, b = c.b, base = b.base - 2;
+    const apply = (m, st, src) => { if (!src) return; const a = m.geometry.attributes.position; for (let i = 0; i < src.length; i += 3) { a.array[st * 3 + i + 1] = base + (src[i + 1] - base) * s; a.array[st * 3 + i] = src[i] + Math.sin(i + c.k * 9) * e * 0.6; } a.needsUpdate = true; };
+    apply(c.t.wallMesh, b.ws, c.wy); apply(c.t.roofMesh, b.rs, c.ry);
+    if (fx && Math.random() < 0.3 * (1 - c.k)) fx.dust(new THREE.Vector3(c.t.ax + b.x, b.base + 2, c.t.az + b.z), b.r * 0.6, 4);
+  }
+  collapsing = collapsing.filter(c => c.k < 1);
+  let n = 0;
+  for (const d of debris) {
+    d.life -= dt;
+    if (d.p.y > d.g || d.v.y > 0) {
+      d.v.y -= 9.81 * dt; d.v.multiplyScalar(1 - 0.2 * dt); d.p.addScaledVector(d.v, dt);
+      _q.setFromEuler(new THREE.Euler(d.av.x * dt, d.av.y * dt, d.av.z * dt)); d.q.multiply(_q);
+      if (d.p.y < d.g) { d.p.y = d.g; d.v.y *= -0.25; d.v.x *= 0.5; d.v.z *= 0.5; d.av.multiplyScalar(0.5); if (Math.abs(d.v.y) < 1) d.v.set(0, 0, 0); }
+    }
+    _m.compose(d.p, d.q, d.s); debrisMesh.setMatrixAt(n, _m); debrisMesh.setColorAt(n, d.c); n++;
+  }
+  debris = debris.filter(d => d.life > 0);
+  debrisMesh.count = n; debrisMesh.instanceMatrix.needsUpdate = true; if (debrisMesh.instanceColor) debrisMesh.instanceColor.needsUpdate = true;
+}
+
+// Collision query for a set of world points (aircraft structure). Returns the building hit and trees struck.
+export function obstacleHits(points) {
+  const out = { building: null, bt: null, trees: [] };
+  for (const t of bTiles.values()) {
+    if (t.st !== 2) continue;
+    for (const p of points) {
+      const lx = p.x - t.ax, lz = p.z - t.az;
+      if (Math.abs(lx) > 1500 || Math.abs(lz) > 1500) continue;
+      if (!out.building) for (const b of t.blds) {
+        if (!b.alive || p.y > b.top || p.y < b.base - 3 || Math.abs(lx - b.x) > b.r || Math.abs(lz - b.z) > b.r) continue;
+        if (inPoly(lx, lz, b.pts)) { out.building = b; out.bt = t; break; }
+      }
+      if (treesOn && t.trees) for (const q of t.trees) {
+        if (!q.alive || Math.abs(lx - q.x) > q.r || Math.abs(lz - q.z) > q.r || p.y > q.y + q.h || p.y < q.y) continue;
+        if (!out.trees.find(e => e.q === q)) out.trees.push({ t, q });
+      }
+    }
+  }
+  return out;
+}
+export function buildingHit(x, y, z) { const h = obstacleHits([{ x, y, z }]); return h.building; }
+// Weapons: knock down everything within a radius of p.
+export function blast(p, radius) {
+  for (const t of bTiles.values()) {
+    if (t.st !== 2) continue;
+    const lx = p.x - t.ax, lz = p.z - t.az;
+    if (Math.abs(lx) > 1600 || Math.abs(lz) > 1600) continue;
+    for (const b of t.blds) if (b.alive && Math.hypot(lx - b.x, lz - b.z) < radius + b.r * 0.4 && p.y < b.top + radius) breakBuilding(t, b, 60);
+    if (t.trees) for (const q of t.trees) if (q.alive) { const dx = q.x - lx, dz = q.z - lz; if (dx * dx + dz * dz < radius * radius * 1.6 && p.y < q.y + q.h + radius) breakTree(t, q, { x: dx, z: dz }); }
+  }
+}
+
+// ---------------- airport hangars (where OSM has none) ----------------
+const aptDone = new Set();
+export function ensureAirportHangars(rw) {
+  if (!rw || aptDone.has(rw.apt + rw.idx)) return true;
+  const mlat = (rw.lat1 + rw.lat2) / 2, mlon = (rw.lon1 + rw.lon2) / 2;
+  const tx = Math.floor(lon2tx(mlon, BZ)), ty = Math.floor(lat2ty(mlat, BZ));
+  const t0 = bTiles.get(tx + '/' + ty); if (!t0 || t0.st !== 2) return false; // wait for OSM
+  aptDone.add(rw.apt + rw.idx);
+  const m = toLocal(mlat, mlon);
+  let near = 0;
+  for (const t of bTiles.values()) if (t.st === 2 && t.blds) for (const b of t.blds) if (b.hangar && Math.hypot(t.ax + b.x - m.x, t.az + b.z - m.z) < 3000) near++;
+  if (near) return true;
+  const p1 = toLocal(rw.lat1, rw.lon1), p2 = toLocal(rw.lat2, rw.lon2), L = Math.hypot(p2.x - p1.x, p2.z - p1.z);
+  const ux = (p2.x - p1.x) / L, uz = (p2.z - p1.z) / L, nx = -uz, nz = ux;
+  const off = rw.w / 2 + Math.max(160, Math.min(260, L * 0.07));
+  // pick the side with fewer buildings in the band
+  const count = side => { let c = 0; for (const t of bTiles.values()) if (t.st === 2 && t.blds) for (const b of t.blds) { const dx = t.ax + b.x - m.x, dz = t.az + b.z - m.z, ac = dx * nx + dz * nz, al = dx * ux + dz * uz; if (Math.abs(al) < L * 0.4 && ac * side > off - 60 && ac * side < off + 120) c++; } return c; };
+  const side = count(1) <= count(-1) ? 1 : -1;
+  const n = L > 2500 ? 5 : L > 1400 ? 4 : 3, spacing = L > 2500 ? 95 : 70, Wd = L > 2500 ? 70 : 48, D = L > 2500 ? 60 : 40, H = L > 2500 ? 20 : 12;
+  const t = { k: 'apt:' + rw.apt + rw.idx, x: tx, y: ty, st: 2, clat: mlat, clon: mlon, n: mlat, s: mlat, w: mlon, e: mlon, blds: [], roads: [], group: new THREE.Group() };
+  const ctx = tileCtx(t);
+  if (!atlas) { makeAtlas(); wallMat.map = atlas; bUni.uWin.value = winAtlas; wallMat.needsUpdate = true; doorMat = makeDoorMat(); }
+  const Wl = new Acc(true), Rf = new Acc(false), Dr = { p: [], n: [], uv: [] }, apron = new Acc(false);
+  for (let i = 0; i < n; i++) {
+    const al = (i - (n - 1) / 2) * spacing, ac = side * (off + D / 2 + 70);
+    const cx = al * ux + ac * nx, cz = al * uz + ac * nz;
+    const pts = [[-Wd / 2, -D / 2], [Wd / 2, -D / 2], [Wd / 2, D / 2], [-Wd / 2, D / 2]].map(([a, b]) => [cx + a * ux + b * nx, cz + a * uz + b * nz]);
+    addBuilding(t, { id: 'gen' + rw.idx + '_' + i }, pts, { building: 'hangar', height: String(H) }, Wl, Rf, Dr, ctx);
+  }
+  // concrete apron in front of the doors
+  const ac0 = side * (off - 10), ac1 = side * (off + 70), al0 = -((n - 1) / 2) * spacing - Wd / 2 - 20, al1 = -al0;
+  const corner = (al, ac) => { const x = al * ux + ac * nx, z = al * uz + ac * nz, g = ctx.geo(x, z); return [x, heightAt(g.lat, g.lon) + 0.25, z]; };
+  const segs = 8, cc = new THREE.Color('#a9a8a3');
+  for (let i = 0; i < segs; i++) {
+    const a0 = al0 + (al1 - al0) * i / segs, a1 = al0 + (al1 - al0) * (i + 1) / segs;
+    const A = corner(a0, ac0), B = corner(a1, ac0), C = corner(a1, ac1), Dd = corner(a0, ac1);
+    apron.tri(A, B, C, cc, [0, 1, 0]); apron.tri(A, C, Dd, cc, [0, 1, 0]);
+  }
+  if (Wl.count) { t.wallMesh = Wl.mesh(wallMat); t.group.add(t.wallMesh); }
+  if (Rf.count) { t.roofMesh = Rf.mesh(roofMat); t.group.add(t.roofMesh); }
+  if (Dr.p.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(Dr.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(Dr.n, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(Dr.uv, 2)); t.group.add(new THREE.Mesh(g, doorMat)); }
+  const am = apron.mesh(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -4 })); t.group.add(am);
+  bTiles.set(t.k, t); bGroup.add(t.group); placeBTile(t);
+  return true;
+}
+
+// ---------------- per-frame ----------------
+export function initOsm(sc) {
+  scene = sc;
+  bGroup = new THREE.Group(); scene.add(bGroup);
+  carMesh = new THREE.InstancedMesh(carGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), 2400);
+  carMesh.frustumCulled = false; carMesh.count = 0; carMesh.setColorAt(0, new THREE.Color(1, 1, 1)); scene.add(carMesh);
+  debrisMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0xffffff }), DMAX);
+  debrisMesh.frustumCulled = false; debrisMesh.count = 0; debrisMesh.setColorAt(0, new THREE.Color(1, 1, 1)); scene.add(debrisMesh);
+}
+export function updateOsm(dt, camPos, opts, now) {
+  treesOn = opts.trees !== false;
+  bGroup.visible = opts.buildings; carMesh.visible = opts.buildings && carDensity > 0;
+  bUni.uNight.value = Math.min(1, Math.max(0, (0.62 - env.day) / 0.4)) * 1.4;
+  for (const t of bTiles.values()) if (t.treeMesh) for (const m of t.treeMesh) m.visible = treesOn;
+  updateDestruction(dt);
+  if (!opts.buildings) return;
+  updateCars(dt, camPos);
+  const { toGeo } = opts;
+  const g = toGeo(camPos.x, camPos.z);
+  const cx = Math.floor(lon2tx(g.lon, BZ)), cy = Math.floor(lat2ty(g.lat, BZ));
+  const want = opts.agl < 5000 ? 2 : opts.agl < 9000 ? 1 : 0;
+  const cand = [];
+  for (let dy = -want; dy <= want; dy++) for (let dx = -want; dx <= want; dx++) {
+    const k = (cx + dx) + '/' + (cy + dy);
+    let t = bTiles.get(k);
+    if (!t) { t = makeTile(cx + dx, cy + dy); bTiles.set(k, t); }
+    if (t.st === 0) cand.push([dx * dx + dy * dy, t]);
+  }
+  for (const t of bTiles.values()) if (t.st === 2 && t.over !== origin.ver) placeBTile(t);
+  cand.sort((a, b) => a[0] - b[0]);
+  if (cand.length && osmActive < 2 && now > osmNext) { loadBTile(cand[0][1]); osmNext = now + 400; }
+  for (const t of [...bTiles.values()]) if (Math.abs(t.x - cx) > 4 || Math.abs(t.y - cy) > 4) { if (t.st !== 1) disposeBTile(t); }
+}
+export function shiftOsm(dx, dz) { for (const d of debris) { d.p.x -= dx; d.p.z -= dz; } }
+export function resetOsm() { debris = []; falling = []; collapsing = []; }
+export const osmStats = () => ({ tiles: [...bTiles.values()].filter(t => t.st === 2).length, loading: osmActive, cars: carMesh ? carMesh.count : 0, trees: [...bTiles.values()].reduce((s, t) => s + (t.trees ? t.trees.length : 0), 0) });

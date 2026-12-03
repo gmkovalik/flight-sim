@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flight Simulator</title>
+<link rel="icon" href="flightsim.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE   quiet flight deck: plain words, no hype
+PICTURE the live 3D world is the picture; UI is dark glass laid over it
+COLOUR  night #080B10, glass rgba(10,13,19,.91), hairline white 10-17%, one annunciator yellow #F5C518
+TYPE    Barlow (labels), Barlow Condensed (display, capitals), IBM Plex Mono for data only
+SHAPE   3px corners, square HUD, no gradients, no glow
+*/
+:root{
+  --night:#080B10;--surface:#0F131A;--raised:#1C222C;--raisedLit:#2A323F;--chosen:#424E62;
+  --glass:rgba(10,13,19,.91);--hudbox:rgba(11,13,18,.88);
+  --hair:rgba(255,255,255,.10);--hairLit:rgba(255,255,255,.17);
+  --text:#E8ECF2;--dim:#929CAB;--ok:#70D68A;--bad:#FF7A5C;--caution:#FFC450;
+  --y:#F5C518;--yLit:#FFD648;--soot:#1A1402;
+  --ui:"Barlow",system-ui,sans-serif;--disp:"Barlow Condensed","Barlow",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--night);font:15px/1.45 var(--ui);color:var(--text);-webkit-font-smoothing:antialiased}
+#view{position:fixed;inset:0}
+#view canvas{display:block;width:100%;height:100%}
+canvas.ov{position:fixed;pointer-events:none}
+#hud{inset:0;width:100%;height:100%}
+#panel{left:50%;bottom:0;transform:translateX(-50%)}
+#map{left:16px;bottom:16px;pointer-events:auto;cursor:pointer}
+button,select,input{font:inherit;color:inherit}
+.num,.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+/* panels */
+.win{background:var(--glass);border:1px solid var(--hairLit);border-radius:3px;box-shadow:0 10px 32px rgba(0,0,0,.47);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.head{display:flex;align-items:center;gap:20px;padding:14px 24px 0;border-bottom:1px solid var(--hair);flex-wrap:wrap}
+.title{font:700 26px/1 var(--disp);letter-spacing:.04em;text-transform:uppercase;padding-bottom:14px}
+.title b{color:var(--y);font-weight:700}
+.status{margin-left:auto;color:var(--dim);font-size:13px;padding-bottom:14px}
+.tb{font:700 20px/1 var(--disp);letter-spacing:.04em;text-transform:uppercase;padding:18px 24px 14px;border-bottom:1px solid var(--hair);display:flex;justify-content:space-between;align-items:center;gap:12px}
+.tb small{font:500 13px var(--ui);letter-spacing:0;text-transform:none;color:var(--dim)}
+
+/* buttons */
+.btn{background:var(--raised);border:1px solid var(--hair);border-radius:3px;padding:0 16px;min-height:34px;cursor:pointer;font-weight:500;transition:background .12s,border-color .12s}
+.btn:hover{background:var(--raisedLit);border-color:var(--hairLit)}
+.btn:active{background:var(--chosen)}
+.btn.on{background:var(--chosen);border-color:var(--y)}
+.btn:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--y);outline-offset:2px}
+.btn.go{background:var(--y);color:var(--soot);border-color:var(--y);font:700 20px/1 var(--disp);letter-spacing:.06em;text-transform:uppercase;min-height:46px;padding:0 34px}
+.btn.go:hover{background:var(--yLit);border-color:var(--yLit)}
+.quiet{background:none;border:0;color:var(--dim);cursor:pointer;padding:6px 4px}
+.quiet:hover{color:var(--text);text-decoration:underline}
+
+/* fields */
+select,input[type=text],input[type=number]{background:var(--surface);border:1px solid var(--hair);border-radius:3px;padding:6px 10px;min-height:36px;font-size:15px;color:var(--text)}
+select:hover,input[type=text]:hover{border-color:var(--hairLit)}
+select option{background:var(--surface)}
+input::placeholder{color:var(--dim)}
+input[type=range]{-webkit-appearance:none;appearance:none;background:transparent;width:100%;height:24px;flex:1}
+input[type=range]::-webkit-slider-runnable-track{height:4px;background:var(--raisedLit);border-radius:2px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:18px;margin-top:-7px;border-radius:3px;background:var(--text);border:0;cursor:pointer}
+input[type=range]::-moz-range-track{height:4px;background:var(--raisedLit);border-radius:2px}
+input[type=range]::-moz-range-thumb{width:14px;height:18px;border-radius:3px;background:var(--text);border:0}
+input[type=checkbox],input[type=radio]{-webkit-appearance:none;appearance:none;width:18px;height:18px;border:1px solid var(--hairLit);background:var(--surface);border-radius:3px;vertical-align:-4px;margin:0 8px 0 0;cursor:pointer;display:inline-grid;place-content:center;flex:none}
+input[type=radio]{border-radius:50%}
+input[type=checkbox]:checked{background:var(--y);border-color:var(--y)}
+input[type=checkbox]:checked::after{content:"";width:9px;height:5px;border:2px solid var(--soot);border-top:0;border-right:0;transform:translateY(-1px) rotate(-45deg)}
+input[type=radio]:checked{border-color:var(--y)}
+input[type=radio]:checked::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--y)}
+
+/* overlays & menu */
+.overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(4,6,9,.45);padding:20px;z-index:10;animation:fade .26s ease-out}
+.overlay.show{display:flex}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+#menu{background:linear-gradient(rgba(4,6,9,.25),rgba(4,6,9,.25))}
+#menu .win{width:min(1240px,100%);height:min(840px,100%);display:flex;flex-direction:column}
+.tabs{display:flex;gap:22px;flex-wrap:wrap;align-self:flex-end}
+.tabs button{background:none;border:0;color:var(--dim);font:600 15px var(--ui);padding:4px 0 14px;cursor:pointer;position:relative}
+.tabs button:hover{color:var(--text)}
+.tabs button.on{color:var(--text)}
+.tabs button.on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px;background:var(--y)}
+.page{display:none;flex:1;overflow:auto;padding:20px 24px;animation:fade .26s ease-out}
+.page.on{display:block}
+.page::-webkit-scrollbar,.list::-webkit-scrollbar{width:10px}
+.page::-webkit-scrollbar-thumb,.list::-webkit-scrollbar-thumb{background:var(--raisedLit);border-radius:3px;border:2px solid transparent;background-clip:padding-box}
+.cols{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:20px;height:100%}
+.list{background:var(--surface);border:1px solid var(--hair);border-radius:3px;overflow:auto;max-height:100%}
+.list h4{margin:0;padding:10px 14px 6px;background:var(--surface);color:var(--dim);font:600 13px var(--ui);position:sticky;top:0;z-index:1;border-bottom:1px solid var(--hair)}
+.item{padding:8px 14px;cursor:pointer;display:flex;justify-content:space-between;gap:8px;border-left:3px solid transparent}
+.item:hover{background:var(--raised)}
+.item.sel{background:var(--chosen);border-left-color:var(--y)}
+.item span:last-child{color:var(--dim);font:500 12px var(--mono);white-space:nowrap;align-self:center}
+.box{border:1px solid var(--hair);border-radius:3px;padding:14px 20px 16px;margin:0 0 16px;background:rgba(255,255,255,.015)}
+.box>legend{padding:0 6px;font:700 16px var(--disp);letter-spacing:.05em;text-transform:uppercase;color:var(--text)}
+#acPrev{width:100%;height:300px;background:var(--surface);border:1px solid var(--hair);border-radius:3px;display:block}
+table.spec{width:100%;border-collapse:collapse;font-size:14px}
+table.spec td{padding:5px 0;border-bottom:1px solid var(--hair);vertical-align:top}
+table.spec tr:last-child td{border-bottom:0}
+table.spec td:first-child{width:40%;color:var(--dim)}
+table.spec td:last-child{font-family:var(--mono);font-size:13px}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.row label{min-width:150px;color:var(--text)}
+.row>span:last-child:not(:first-child){font:500 13px var(--mono);color:var(--y);min-width:62px;text-align:right}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 24px;border-top:1px solid var(--hair);flex-wrap:wrap}
+.desc{font-size:14px;color:var(--dim);margin:10px 0 0}
+.keys{width:100%;border-collapse:collapse;font-size:14px}
+.keys td{padding:6px 8px 6px 0;border-bottom:1px solid var(--hair)}
+.keys tr:last-child td{border-bottom:0}
+.keys td:first-child{white-space:nowrap;width:36%}
+kbd{display:inline-block;min-width:26px;height:24px;line-height:22px;text-align:center;padding:0 6px;background:#3A4454;border-radius:3px;box-shadow:0 2px 0 #1A1F27;font:500 13.5px var(--ui);color:#fff;margin:0 1px}
+.small{font-size:13px;color:var(--dim)}
+#sumLine{font-size:14px;color:var(--dim)}
+
+/* loading */
+#loading{background:rgba(4,6,9,.82)}
+#loading .win{width:min(520px,100%)}
+#loading .in{padding:20px 24px 22px}
+.bar{height:4px;background:var(--raisedLit);border-radius:2px;margin:14px 0 10px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--y);transition:width .3s ease-out}
+
+/* in-flight */
+#toast{position:fixed;left:50%;top:16%;transform:translateX(-50%);background:var(--hudbox);color:var(--text);font:600 18px var(--ui);padding:10px 18px;pointer-events:none;text-align:center;z-index:5;white-space:pre-line;transition:opacity .3s}
+#toast:empty{display:none}
+#hint{position:fixed;left:16px;bottom:262px;color:var(--dim);font-size:13px;pointer-events:none;z-index:3}
+
+/* autopilot: mode control panel along the bottom */
+#ap{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);display:none;z-index:4;background:var(--hudbox);font-family:var(--ui)}
+#ap .mcp{display:flex;align-items:stretch}
+#ap .col{display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 12px;border-left:1px solid var(--hair)}
+#ap .col:first-child{border-left:0}
+#ap .mode{background:none;border:1px solid transparent;color:var(--dim);font:700 14px var(--disp);letter-spacing:.08em;padding:3px 10px;border-radius:3px;cursor:pointer;min-width:58px}
+#ap .mode:hover{color:var(--text);border-color:var(--hairLit)}
+#ap .mode.on{color:var(--ok);border-color:rgba(112,214,138,.45)}
+#ap .val{display:flex;align-items:center;gap:2px}
+#ap .val b{font:600 15px var(--mono);color:var(--y);min-width:66px;text-align:center;padding:2px 4px;border:1px solid rgba(245,197,24,.35)}
+#ap .pm{background:var(--raised);border:1px solid var(--hair);color:var(--text);width:24px;height:24px;border-radius:3px;cursor:pointer;display:grid;place-content:center;padding:0}
+#ap .pm:hover{background:var(--raisedLit)}
+#ap .pm svg{width:10px;height:10px;stroke:currentColor;stroke-width:2}
+#ap .st{font:600 12px var(--ui);color:var(--dim);align-self:center;padding:0 12px}
+#ap .st.on{color:var(--ok)}
+.pauseGrid{padding:18px 24px 22px;display:grid;gap:8px}
+.pauseGrid .btn{min-height:40px;text-align:left}
+.pauseGrid .btn.go{min-height:50px;text-align:center}
+@media(max-width:760px){.cols{grid-template-columns:1fr}.list{max-height:260px}#acPrev{height:200px}.head{padding:12px 16px 0}.page{padding:16px}}
+</style>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="view"></div>
+<canvas id="hud" class="ov"></canvas>
+<canvas id="panel" class="ov"></canvas>
+<canvas id="map" class="ov" width="230" height="230" title="Click to change map range"></canvas>
+<div id="toast"></div>
+<div id="hint"></div>
+
+<svg width="0" height="0" style="position:absolute"><defs>
+  <symbol id="i-minus" viewBox="0 0 10 10"><path d="M1 5h8" fill="none"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 10 10"><path d="M1 5h8M5 1v8" fill="none"/></symbol>
+</defs></svg>
+
+<div id="ap"><div class="mcp">
+  <div class="col"><button class="mode" data-ap="master" id="apMaster">AP</button><span class="st" id="apState">OFF</span></div>
+  <div class="col"><button class="mode" data-ap="sync" title="Take the aircraft's current heading, altitude and speed">HDG</button>
+    <div class="val"><button class="pm" data-ap="hdg-" aria-label="Heading down"><svg><use href="#i-minus"/></svg></button><b id="apHdg">000</b><button class="pm" data-ap="hdg+" aria-label="Heading up"><svg><use href="#i-plus"/></svg></button></div></div>
+  <div class="col"><button class="mode" data-ap="sync" title="Take the aircraft's current heading, altitude and speed">ALT</button>
+    <div class="val"><button class="pm" data-ap="alt-" aria-label="Altitude down"><svg><use href="#i-minus"/></svg></button><b id="apAlt">0</b><button class="pm" data-ap="alt+" aria-label="Altitude up"><svg><use href="#i-plus"/></svg></button></div></div>
+  <div class="col"><button class="mode" data-ap="at" id="apAT">A/T</button>
+    <div class="val"><button class="pm" data-ap="spd-" aria-label="Speed down"><svg><use href="#i-minus"/></svg></button><b id="apSpd">0</b><button class="pm" data-ap="spd+" aria-label="Speed up"><svg><use href="#i-plus"/></svg></button></div></div>
+</div></div>
+
+<div id="menu" class="overlay show"><div class="win">
+  <div class="head">
+    <div class="title">Flight<b>Sim</b></div>
+    <div class="tabs" role="tablist">
+      <button data-tab="aircraft" class="on">Aircraft</button>
+      <button data-tab="location">Location &amp; weather</button>
+      <button data-tab="mission">Mission</button>
+      <button data-tab="settings">Settings</button>
+      <button data-tab="controls">Controls</button>
+      <button data-tab="about">About</button>
+    </div>
+    <div class="status" id="dataState">Loading airport data</div>
+  </div>
+
+  <div class="page on" id="p-aircraft"><div class="cols">
+    <div class="list" id="acList"></div>
+    <div>
+      <canvas id="acPrev"></canvas>
+      <div class="grid2" style="margin-top:16px">
+        <fieldset class="box"><legend id="acName">—</legend><table class="spec" id="acSpecs"></table></fieldset>
+        <fieldset class="box"><legend>Load</legend>
+          <div class="row"><label for="fuelPct">Fuel</label><input type="range" id="fuelPct" min="10" max="100" value="60"><span id="fuelPctV">60%</span></div>
+          <div class="row"><label for="payPct">Payload / stores</label><input type="range" id="payPct" min="0" max="100" value="60"><span id="payPctV">60%</span></div>
+          <p class="desc" id="acDesc"></p>
+        </fieldset>
+      </div>
+    </div>
+  </div></div>
+
+  <div class="page" id="p-location"><div class="cols">
+    <div style="display:flex;flex-direction:column;gap:10px;min-height:0">
+      <input type="text" id="aptSearch" placeholder="ICAO code, city or airport name" aria-label="Search airports">
+      <div class="list" id="aptList" style="flex:1"></div>
+    </div>
+    <div>
+      <fieldset class="box"><legend id="aptName">—</legend>
+        <div class="row"><label for="rwySel">Runway</label><select id="rwySel" style="flex:1"></select></div>
+        <div class="row"><label for="startSel">Start position</label><select id="startSel" style="flex:1">
+          <option value="runway">On the runway, ready for takeoff</option>
+          <option value="final">On final, 6 nm out</option>
+          <option value="pattern">Pattern altitude, 3 nm out, level</option>
+          <option value="cruise">Cruise altitude overhead</option>
+        </select></div>
+        <p class="small" id="aptInfo"></p>
+      </fieldset>
+      <fieldset class="box"><legend>Time and weather</legend>
+        <div class="row"><label for="tod">Local sun time</label><input type="range" id="tod" min="0" max="24" step="0.25" value="13"><span id="todV">13:00</span></div>
+        <div class="row"><label for="windDir">Wind from</label><input type="range" id="windDir" min="0" max="355" step="5" value="270"><span id="windDirV">270°</span></div>
+        <div class="row"><label for="windSpd">Wind speed</label><input type="range" id="windSpd" min="0" max="50" value="8"><span id="windSpdV">8 kt</span></div>
+        <div class="row"><label for="turb">Turbulence</label><select id="turb"><option value="0">None</option><option value="1" selected>Light</option><option value="2">Moderate</option><option value="3">Severe</option></select></div>
+        <div class="row"><label for="clouds">Clouds</label><select id="clouds"><option value="0">Clear</option><option value="1">Few</option><option value="2" selected>Scattered</option><option value="3">Broken</option><option value="4">Overcast</option></select></div>
+        <div class="row"><label for="cloudBase">Cloud base</label><input type="range" id="cloudBase" min="500" max="12000" step="250" value="4500"><span id="cloudBaseV">4500 ft</span></div>
+        <div class="row"><label for="vis">Visibility</label><input type="range" id="vis" min="2" max="150" value="80"><span id="visV">80 km</span></div>
+      </fieldset>
+    </div>
+  </div></div>
+
+  <div class="page" id="p-mission">
+    <div class="grid2">
+      <fieldset class="box"><legend>Mission type</legend>
+        <div class="row"><label><input type="radio" name="mission" value="free" checked>Free flight</label></div>
+        <div class="row"><label><input type="radio" name="mission" value="dogfight">Air combat, bandits inbound</label></div>
+        <div class="row"><label><input type="radio" name="mission" value="strike">Ground strike, armour column and SAM site</label></div>
+        <div class="row"><label><input type="radio" name="mission" value="naval">Naval strike, warships off the coast</label></div>
+        <p class="desc">Combat missions need a military aircraft with weapons. Airliners and light aircraft fly the same missions unarmed.</p>
+      </fieldset>
+      <fieldset class="box"><legend>Opposition</legend>
+        <div class="row"><label for="bandits">Bandits</label><input type="range" id="bandits" min="1" max="8" value="2"><span id="banditsV">2</span></div>
+        <div class="row"><label for="difficulty">Skill</label><select id="difficulty"><option value="0">Rookie</option><option value="1" selected>Veteran</option><option value="2">Ace</option></select></div>
+        <div class="row"><label for="enemyType">Bandit aircraft</label><select id="enemyType"></select></div>
+        <div class="row"><label><input type="checkbox" id="invuln">Invulnerable player</label></div>
+        <div class="row"><label><input type="checkbox" id="infAmmo">Unlimited ammunition</label></div>
+      </fieldset>
+    </div>
+  </div>
+
+  <div class="page" id="p-settings">
+    <div class="grid2">
+      <fieldset class="box"><legend>Controls</legend>
+        <div class="row"><label><input type="radio" name="scheme" value="simple" data-set="scheme">Simple: WASD / arrow keys, assisted</label></div>
+        <div class="row"><label><input type="radio" name="scheme" value="advanced" data-set="scheme">Advanced: full aircraft controls</label></div>
+        <p class="desc">Simple flies with automatic trim, turn coordination and stall protection. Advanced gives direct elevator, aileron and rudder, manual trim, mouse yoke and gamepad, the autopilot panel, reverse thrust and parking brake. Fly-by-wire aircraft keep their real control laws in both modes.</p>
+        <div class="row"><label><input type="checkbox" data-set="invert">Invert pitch</label></div>
+        <div class="row"><label><input type="checkbox" data-set="mouseYoke">Mouse yoke (advanced; <kbd>Y</kbd> in flight)</label></div>
+        <div class="row"><label for="sens">Control sensitivity</label><input type="range" id="sens" data-set="sens" min="0.3" max="1.6" step="0.05"></div>
+        <div class="row"><label><input type="checkbox" data-set="gamepad">Use gamepad / joystick if connected</label></div>
+      </fieldset>
+      <fieldset class="box"><legend>Realism</legend>
+        <div class="row"><label><input type="checkbox" data-set="crashes">Crashes and structural failure</label></div>
+        <div class="row"><label><input type="checkbox" data-set="fuelUse">Fuel consumption</label></div>
+        <div class="row"><label><input type="checkbox" data-set="torque">Propeller torque and P-factor</label></div>
+        <div class="row"><label><input type="checkbox" data-set="voice">Voice callouts (GPWS, radio altitude)</label></div>
+        <div class="row"><label for="units">Units</label><select data-set="units" id="units"><option value="imperial">Knots / feet</option><option value="metric">km/h / metres</option></select></div>
+      </fieldset>
+      <fieldset class="box"><legend>World</legend>
+        <div class="row"><label for="lod">Terrain detail</label><input type="range" id="lod" data-set="lod" min="1.0" max="3.0" step="0.1"></div>
+        <div class="row"><label for="imgZ">Max imagery zoom</label><select id="imgZ" data-set="maxZ"><option value="15">15 (fast)</option><option value="16">16</option><option value="17">17 (sharp)</option><option value="18">18 (very sharp)</option></select></div>
+        <div class="row"><label for="imgSrc">Imagery</label><select id="imgSrc" data-set="imagery"><option value="esri">Satellite (Esri World Imagery)</option><option value="s2">Sentinel-2 cloudless (EOX)</option><option value="osm">Street map (OpenStreetMap)</option></select></div>
+        <div class="row"><label><input type="checkbox" data-set="buildings">3D buildings from OpenStreetMap</label></div>
+        <div class="row"><label><input type="checkbox" data-set="trees">Trees and forests (breakable)</label></div>
+        <div class="row"><label for="cars">Road traffic</label><input type="range" id="cars" data-set="cars" min="0" max="3" step="1"></div>
+        <div class="row"><label for="ships">Ships at sea</label><input type="range" id="ships" data-set="ships" min="0" max="40" step="1"></div>
+        <div class="row"><label for="air">Air traffic</label><input type="range" id="air" data-set="air" min="0" max="16" step="1"></div>
+      </fieldset>
+      <fieldset class="box"><legend>Display and sound</legend>
+        <div class="row"><label for="fov">Field of view</label><input type="range" id="fov" data-set="fov" min="40" max="100"></div>
+        <div class="row"><label for="rs">Render scale</label><input type="range" id="rs" data-set="scale" min="0.5" max="1.5" step="0.05"></div>
+        <div class="row"><label><input type="checkbox" data-set="cockpit3d">3D cockpit interior (look around with the mouse)</label></div>
+        <div class="row"><label><input type="checkbox" data-set="panel">2D instrument panel when the 3D cockpit is off</label></div>
+        <div class="row"><label><input type="checkbox" data-set="hudAlways">Head-up display in every aircraft</label></div>
+        <div class="row"><label for="vol">Volume</label><input type="range" id="vol" data-set="vol" min="0" max="1" step="0.05"></div>
+      </fieldset>
+    </div>
+  </div>
+
+  <div class="page" id="p-controls"><div class="grid2" id="keysBox"></div></div>
+
+  <div class="page" id="p-about">
+    <fieldset class="box"><legend>About this simulator</legend>
+      <p>A six-degree-of-freedom flight model (lift, drag, compressibility, ground effect, stall and spin, gear contact, engine spool and fuel burn) running at 240 Hz over the real Earth.</p>
+      <p>Terrain is streamed live: elevation from the AWS / Mapzen Terrain Tiles (SRTM, GMTED, ETOPO), imagery from Esri World Imagery, EOX Sentinel-2 cloudless or OpenStreetMap. Runways come from OurAirports (every paved runway on Earth). Buildings and roads are fetched from OpenStreetMap via the Overpass API and extruded with their tagged heights; cars drive on the real road network.</p>
+      <p>Aircraft performance figures are approximations of published data. Liveries are generic. Not for real-world navigation.</p>
+      <p class="small">Data © Esri and its partners, © EOX IT Services (Sentinel-2 cloudless, contains modified Copernicus Sentinel data), © OpenStreetMap contributors (ODbL), OurAirports (public domain), Mapzen / AWS Terrain Tiles.</p>
+    </fieldset>
+  </div>
+
+  <div class="foot">
+    <span id="sumLine">—</span>
+    <span style="display:flex;gap:10px;align-items:center"><button class="btn" id="backBtn" style="display:none;min-height:46px">Back to flight</button><button class="btn go" id="flyBtn">Fly</button></span>
+  </div>
+</div></div>
+
+<div id="loading" class="overlay"><div class="win">
+  <div class="tb">Loading scenery</div>
+  <div class="in">
+    <div id="loadText">Fetching terrain</div>
+    <div class="bar"><i id="loadBar"></i></div>
+    <div class="small mono" id="loadSub"></div>
+  </div>
+</div></div>
+
+<div id="pause" class="overlay"><div class="win" style="width:min(420px,100%)">
+  <div class="tb">Paused <kbd>Esc</kbd></div>
+  <div class="pauseGrid">
+    <button class="btn go" id="resumeBtn">Resume</button>
+    <button class="btn" id="restartBtn">Restart flight</button>
+    <button class="btn" id="settingsBtn">Settings</button>
+    <button class="btn" id="exitBtn">Exit to main menu</button>
+  </div>
+</div></div>
+
+<div id="end" class="overlay"><div class="win" style="width:min(460px,100%)">
+  <div class="tb" id="endTitle">Crashed</div>
+  <div style="padding:18px 24px 22px">
+    <p id="endText" style="margin:0 0 16px"></p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><button class="btn go" id="endRestart">Restart</button><button class="btn" id="endMenu" style="min-height:46px">Main menu</button><button class="btn" id="endCont" style="display:none;min-height:46px">Keep flying</button></div>
+  </div>
+</div></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
