@@ -113,6 +113,38 @@ call nearby traffic. *Set AP* copies the assignment to the autopilot. Altitude a
 10,000 ft and taking off or landing without a clearance appear in the flight result. Light aircraft without a
 destination fly VFR: the tower clears you off, then "call when you want to land".
 
+**Nuclear weapons:** bombers carry B61 gravity bombs (Shift+N, drop above 900 m: drag chute, airburst at 550 m).
+The submarine fires Tomahawk cruise missiles (conventional or W80 nuclear) and Mk 45 nuclear torpedoes. The Humvee
+carries a Davy Crockett, and destroyers carry Tomahawks. A detonation brings a fireball, a condensation ring, a
+mushroom cloud with its stem, a shock front that flattens buildings and trees as it spreads, scorched ground and a
+camera shake.
+
+**Submarine:** Space fires the selected weapon, R cycles torpedo / Harpoon / Tomahawk / nuclear Tomahawk / nuclear
+torpedo, and Shift+Space pings the sonar. The Virginia-class model has an anechoic-tiled hull, a rounded sail with
+bridge windows and raised masts, hull number 774 on both sides of the sail, bow planes, cruciform stern planes with
+end plates, a pump-jet, payload-tube hatches, flank sonar arrays and a towed-array fairing.
+
+**Under the sea:** warm shallow water has coral reefs (brain, staghorn and table corals, sea fans, sponges,
+anemones, urchins, starfish), temperate coasts have kelp forests, and deeper water has rocks, sponges and the odd
+shipwreck. The animals have lofted bodies, shaped fins and real eyes: schools of sardines, tangs, chromis, snapper,
+clownfish, jacks and cod; reef sharks with gill slits; squid and a giant squid; jellyfish that glow in the dark;
+manta rays; green turtles with scuted shells; and humpback whales. Below 250 m it gets dark: the sub's floodlight
+comes on and bioluminescent snow drifts past.
+
+**Vehicles:** cars have rounded bodies with wheel arches, a glass cabin with pillars, alloy wheels with brakes,
+headlamps and tail lamps that light up at night, mirrors, door lines and number plates. The M1 and T-72 have road
+wheels, tracks with links, sprockets, bolted skirt panels, stowage, antennas, smoke dischargers and unit numbers
+(B-23 on the M1's turret and bumper, 512 on the T-72). The Humvee has a brush guard, mirrors, jerrycans, an antenna
+and bumper codes. Paint, armour, track and interior surfaces are textured.
+
+**Buildings:** heights come from the map (height, levels, min_height and roof:levels; building:part pieces give
+complex buildings their real shape). Facades come from the building:material tag where it exists. Otherwise the
+building type and the region decide: brick, ashlar stone with arched windows, Haussmann stone with iron balconies in
+Paris, stucco with green shutters around the Mediterranean, clapboard houses in the Americas, concrete ribbon windows,
+glass curtain walls and towers, apartment balconies, parking decks, and stone for churches. Shops and lobbies line
+the ground floors. Roofs are tiled on slopes and gravel or membrane on flat tops, with lift overruns and plant on big
+roofs. Windows light up at night.
+
 The full list is in the sim's Help screen.
 
 ## Running it locally

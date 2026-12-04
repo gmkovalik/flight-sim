@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import * as W from './world.js';
 import { box, colorize, cylG, profG, merge } from './models.js';
+import { addDetail } from './detail.js';
 
 const D2R = Math.PI / 180, KT = 0.514444, FT = 0.3048;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -130,7 +131,7 @@ function carCabin(spec) {
     plateHole(P, 2 * hw, roof - belt, mil ? 0.7 : 1.1, (roof - belt) * (mil ? 0.35 : 0.5), 0.05, new THREE.Matrix4().makeTranslation(0, (roof + belt) / 2, rear[0]), liner);
     P.push(box(2 * hw, belt - fl, 0.05, 0, (belt + fl) / 2, rear[0], doorC));
   } else P.push(box(2 * hw, 0.03, 0.4, 0, rb[1] - 0.02, rb[0] - 0.22, trim), box(2 * hw, rb[1] - fl, 0.05, 0, (rb[1] + fl) / 2, rb[0], doorC));
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const mat = addDetail(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.75, metalness: 0.05 }), mil ? 'armor' : 'fabric', mil ? 1.5 : 7, mil ? 0.55 : 0.45);   // woven trim and grained plastic / scuffed painted steel
   const group = new THREE.Group(), cab = new THREE.Mesh(merge(P), mat); cab.castShadow = true; cab.receiveShadow = true; group.add(cab);
   // windscreen glass (a faint tint)
   const gq = new THREE.BufferGeometry(); gq.setAttribute('position', new THREE.Float32BufferAttribute([-hw + 0.05, hb[1], hb[0], hw - 0.05, hb[1], hb[0], hw - 0.09, wt[1], wt[0], -hw + 0.09, wt[1], wt[0]], 3)); gq.setIndex([0, 1, 2, 0, 2, 3]);
@@ -214,7 +215,7 @@ function tankDriver(spec) {
   P.push(box(1.24, 0.03, 1.4, 0, 0.95, E.z - 0.05, dark), box(1.24, 1.05, 0.03, 0, 1.45, E.z + 0.62, '#bfc2b6'));
   // controls: T-bar steering yoke, gear selector, instrument panels
   P.push(box(0.12, 0.2, 0.18, 0.32, E.y - 0.62, E.z - 0.05, '#3a3d36'), box(0.03, 0.08, 0.03, 0.32, E.y - 0.48, E.z - 0.05, '#111'));
-  const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: false });
+  const mat = addDetail(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: false }), 'armor', 2.2, 0.6);   // scuffed painted steel, welds and bolts
   group.add(new THREE.Mesh(bake(merge(P), 0.52, 0.22, 0.1), mat));
   group.add(new THREE.Mesh(box(0.08, 0.02, 0.08, 0, E.y + plH / 2 - 0.01, E.z + 0.35, '#e6ffe6'), new THREE.MeshBasicMaterial({ vertexColors: true, fog: false })));   // dome light
   // what the driver sees of the outside of the hull (the hull itself is hidden here: its glacis passes just under the eye)
@@ -222,7 +223,7 @@ function tankDriver(spec) {
   X.push(profG([[-3.95, 1.32], [-2.68, 1.675], [-2.68, 1.3], [-3.95, 1.0]], 3.6, 0, paint));
   for (const s of [-1, 1]) X.push(box(0.62, 0.22, 7.4, s * 1.53, 1.86, 0, paint), box(0.1, 0.78, 6.9, s * 1.86, 1.22, -0.15, p2));
   X.push(box(0.5, 0.3, 0.2, -1.0, 1.5, -3.92, '#fff4d0'), box(0.5, 0.3, 0.2, 1.0, 1.5, -3.92, '#fff4d0'));
-  const hullOut = new THREE.Mesh(merge(X), new THREE.MeshLambertMaterial({ vertexColors: true })); hullOut.receiveShadow = true; group.add(hullOut);
+  const hullOut = new THREE.Mesh(merge(X), addDetail(new THREE.MeshLambertMaterial({ vertexColors: true }), 'armor', 0.55, 0.75)); hullOut.receiveShadow = true; group.add(hullOut);
   const tbar = new THREE.Group(); tbar.position.set(0, E.y - 0.52, E.z - 0.2); group.add(tbar);
   tbar.add(new THREE.Mesh(bake(merge([cylG(0.016, 0.016, 0.5, 0, 0, 0, '#2c2c2c', 'x', 8), cylG(0.026, 0.026, 0.11, -0.25, 0, 0, '#101010', 'x', 10), cylG(0.026, 0.026, 0.11, 0.25, 0, 0, '#101010', 'x', 10), cylG(0.02, 0.025, 0.3, 0, -0.15, 0.02, '#2c2c2c')])), mat));
   const did = makeScreen(0.2, 0.14, 300, 210); aim(did.mesh, V(0.24, E.y - 0.26, E.z - 0.16), E); group.add(did.mesh);
@@ -315,7 +316,7 @@ function subRoom(spec, model) {
   P.push(box(1.1, 0.24, 0.06, E.x, Cy - 0.33, sz + 1.38, bezel), beam([E.x, Cy - 0.2, sz + 1.36], [E.x, Cy, sz + 1.36], 0.05, '#333'));
   scr('rep', 1.02, 0.18, 512, 90, V(E.x, Cy - 0.33, sz + 1.415), V(0, 0, 1));
   const lab = [scr('lab1', 1.12, 0.09, 512, 42, V(mastX[0], my - 0.355, mz), V(0, 0, 1)), scr('lab2', 1.12, 0.09, 512, 42, V(mastX[1], my - 0.355, mz), V(0, 0, 1))];
-  const room = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: false }), lightM = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
+  const room = addDetail(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: false }), 'grain', 3, 0.45), lightM = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
   group.add(new THREE.Mesh(bake(merge(P)), room), new THREE.Mesh(merge(Lt), lightM));
   // live mast picture: a render target from the photonics mast head; display 2 is a zoomed low-light TV channel
   const rt = new THREE.WebGLRenderTarget(768, 432); rt.texture.colorSpace = THREE.SRGBColorSpace;

@@ -183,14 +183,15 @@ export class Combat {
     this.enemies = []; this.missiles = []; this.bombs = []; this.bullets = []; this.flares = [];
     this.sel = null; this.kills = 0; this.done = false; this.fire.n = 0; this.smoke.n = 0; this.cmap.clear(); this.neutral = [];
     this.debris = []; this.burners = []; this.shakes = [];
+    if (this.nukes) this.nukes.reset();
     for (const f of this.flashes) { f.t = 9; f.L.intensity = 0; }
     for (const s of this.shells) { s.t = 9; s.m.visible = false; }
   }
   setPlayer(plane, loadout) {
     this.player = plane;
     const w = plane.spec.weapons || null;
-    this.ammo = { gun: w && w.gun ? w.gun.rounds : 0, ir: 0, radar: 0, agm: 0, bomb: w && w.bombs ? Math.round(w.bombs.n * loadout) : 0, flares: plane.spec.flares || 0 };
-    if (w) for (const m of w.missiles) this.ammo[m.t] += Math.round(m.n * Math.max(loadout, m.n ? 1 / m.n : 0));
+    this.ammo = { gun: w && w.gun ? w.gun.rounds : 0, ir: 0, radar: 0, agm: 0, bomb: w && w.bombs ? Math.round(w.bombs.n * loadout) : 0, flares: plane.spec.flares || 0, nuke: w && w.bombs ? (w.bombs.n >= 20 ? 2 : 1) : 0 };
+    if (w) for (const m of w.missiles) this.ammo[m.t] = (this.ammo[m.t] || 0) + Math.round(m.n * Math.max(loadout, m.n ? 1 / m.n : 0));
     this.wpn = this.ammo.ir ? 'ir' : this.ammo.radar ? 'radar' : this.ammo.agm ? 'agm' : 'ir';
     this.full = { ...this.ammo }; this.lockAnyAngle = false; this.lockRange = null; this.sensor = null; this.autoWpn = true; this.navalAI = null;
     this.wpnNames = {}; if (w) for (const m of w.missiles) this.wpnNames[m.t] = m.name;
@@ -272,7 +273,8 @@ export class Combat {
       if (ta < 0) continue;
       k += e.s * Math.exp(-ta * 3.2) * 70 / (d + 70);
     }
-    return Math.min(1.5, k);
+    if (this.nukes) k += this.nukes.shakeAt();
+    return Math.min(2.5, k);
   }
   updateBlasts(dt) {
     const R = Math.random, v = new THREE.Vector3(), q = new THREE.Vector3();
@@ -393,6 +395,17 @@ export class Combat {
     this.bombs.push({ p, v: pl.vel.clone().add(new THREE.Vector3(0, -2, 0)), mesh, owner: 'player' });
     if (!this.fx.infAmmo) { this.ammo.bomb--; this.hideStore('bomb'); }
     this.updateStoresMass();
+  }
+  // B61 nuclear gravity bomb: a drag chute slows it so the aircraft can get clear; it airbursts 550 m above the ground
+  playerNuke() {
+    if (!(this.ammo.nuke > 0)) { this.fx.msg(this.player.spec.weapons && this.player.spec.weapons.bombs ? 'No B61 left' : 'This aircraft carries no nuclear weapons'); return; }
+    const pl = this.player, gh = W.heightLocal(pl.pos.x, pl.pos.z);
+    if (pl.pos.y - gh < 900) { this.fx.msg('Too low to release the B61 — climb above 3,000 ft over the ground', 3); return; }
+    const mesh = storeMesh('bomb'); mesh.scale.setScalar(1.25); this.scene.add(mesh);
+    const p = new THREE.Vector3(0, -1.8, 0).applyQuaternion(pl.q).add(pl.pos);
+    this.bombs.push({ p, v: pl.vel.clone().add(new THREE.Vector3(0, -2, 0)), mesh, owner: 'player', nuke: 170, t: 0 });
+    if (!this.fx.infAmmo) this.ammo.nuke--;
+    this.fx.msg('B61 released — 170 kt airburst in about 30 s. Turn away and get 15 km clear!', 6);
   }
   dropFlares(pos, vel, owner, n = 2) {
     for (let i = 0; i < n; i++) {
@@ -531,11 +544,13 @@ export class Combat {
           b.dead = true;
           if (t === pl) { if (!this.fx.invuln) { pl.hp -= b.dmg * 0.7; pl.killer = pl.isVehicle ? (b.shell ? 'Hit by a shell' : 'Hit by gunfire') : 'Shot down by cannon fire'; } this.fx.sound('hit', pl.pos, 1); this.fire.emit(b.p, pl.vel, 0.2, 3, 1, [1, 0.9, 0.5, 1], [1, 0.4, 0.1, 0], 0); }
           else { t.damage(b.dmg, b.shell ? 'shell' : 'gun'); this.fire.emit(b.p, t.vel || new THREE.Vector3(), 0.25, 4, 1, [1, 0.9, 0.5, 1], [1, 0.4, 0.1, 0], 0); }
-          if (b.he) { this.explosion(b.p.clone(), b.he); this.splash(b.p, 10 * b.he + 4, b.dmg * 0.4, b.owner); }
+          if (b.nuke && this.nukes) this.nukes.detonate(b.p.clone(), b.nuke, 'ground');
+          else if (b.he) { this.explosion(b.p.clone(), b.he); this.splash(b.p, 10 * b.he + 4, b.dmg * 0.4, b.owner); }
           break;
         }
       }
       if (!b.dead && b.shell && b.life > 0.05 && W.buildingHit(b.p.x, b.p.y, b.p.z)) { b.dead = true; this.explosion(b.p.clone(), Math.max(0.5, b.he)); }
+      if (!b.dead && b.nuke && b.life > 0.3 && (b.p.y < W.heightLocal(b.p.x, b.p.z) + 1 || W.buildingHit(b.p.x, b.p.y, b.p.z)) && this.nukes) { b.dead = true; this.nukes.detonate(b.p.clone(), b.nuke, 'ground'); continue; }
       if (!b.dead && b.p.y < 9000) { const h = W.heightLocal(b.p.x, b.p.z); if (b.p.y < h) { b.dead = true; const gp = new THREE.Vector3(b.p.x, h, b.p.z); if (b.he) { this.explosion(gp, b.he); this.splash(gp, 10 * b.he + 4, b.dmg * 0.4, b.owner); } else this.dust(gp, h <= W.SEA + 0.5); } }
       if (!b.dead && tn < 1600 && b.tr) {
         const t2 = b.p.clone().addScaledVector(b.v, -0.018);
@@ -557,6 +572,11 @@ export class Combat {
     // bombs
     for (const b of this.bombs) {
       b.v.y -= G * dt; b.v.multiplyScalar(1 - 0.00006 * b.v.length() * dt * 10); b.p.addScaledVector(b.v, dt);
+      if (b.nuke) {   // drag chute: horizontal speed bleeds off, descent settles near 45 m/s
+        b.t += dt; if (b.t > 2) { b.v.x *= Math.exp(-0.35 * dt); b.v.z *= Math.exp(-0.35 * dt); if (b.v.y < -45) b.v.y += (-45 - b.v.y) * Math.min(1, dt * 1.5); }
+        const hh = W.heightLocal(b.p.x, b.p.z), sea = Math.max(hh, W.SEA);
+        if (b.p.y - sea < 550 && this.nukes) { b.dead = true; this.scene.remove(b.mesh); this.nukes.detonate(b.p.clone(), b.nuke, 'air'); continue; }
+      }
       b.mesh.position.copy(b.p); b.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), b.v.clone().normalize());
       const h = W.heightLocal(b.p.x, b.p.z);
       let hitShip = null;
@@ -662,6 +682,7 @@ export class Combat {
   }
   shift(dx, dz) {
     const sh = v => { v.x -= dx; v.z -= dz; };
+    if (this.nukes) this.nukes.shift(dx, dz);
     for (const b of this.bullets) sh(b.p);
     for (const m of this.missiles) sh(m.p);
     for (const b of this.bombs) sh(b.p);

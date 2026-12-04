@@ -4,9 +4,19 @@
 // caustics in shallow water.
 import * as THREE from 'three';
 import * as W from './world.js';
+import { SeaLife } from './sealife.js';
 
 const SNOW = 2600, BOX = 44, RAYS = 18, GRID = 72, SPAN = 1500;
-const fogFrag = `float fd = length(vW - uCam); float ff = 1.0 - exp(-fd * fd * uFogD * uFogD); col = mix(col, uFog, ff);`;
+// sand ripples, pebbles and grain for the sea bed (tiled in world space)
+function sandTex() {
+  const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
+  x.fillStyle = '#c8c8c8'; x.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 2) { const v = 190 + 40 * Math.sin(y * 0.18 + Math.sin(y * 0.031) * 4) ** 3; x.fillStyle = `rgba(${v},${v},${v},0.5)`; x.fillRect(0, y, 256, 2); }
+  for (let i = 0; i < 5000; i++) { const v = 140 + Math.random() * 115; x.fillStyle = `rgba(${v},${v * 0.98},${v * 0.92},0.6)`; x.fillRect(Math.random() * 256, Math.random() * 256, 1 + Math.random() * 2, 1 + Math.random() * 2); }
+  for (let i = 0; i < 60; i++) { const v = 90 + Math.random() * 90; x.fillStyle = `rgb(${v},${v * 0.95},${v * 0.88})`; x.beginPath(); x.ellipse(Math.random() * 256, Math.random() * 256, 1 + Math.random() * 3, 1 + Math.random() * 2, Math.random() * 3, 0, 7); x.fill(); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+const fogFrag =`float fd = length(vW - uCam); float ff = 1.0 - exp(-fd * fd * uFogD * uFogD); col = mix(col, uFog, ff);`;
 
 export class Underwater {
   constructor(scene) {
@@ -107,12 +117,19 @@ float side = sin(3.14159 * vUv.x); side *= side; float along = pow(vUv.y, 1.6) *
       Object.assign(sh.uniforms, this.bedU);
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvCW = (modelMatrix * vec4(position, 1.0)).xyz;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-        varying vec3 vCW; uniform float uT, uCaust, uSea;
+        varying vec3 vCW; uniform float uT, uCaust, uSea; uniform sampler2D uSand;
         float caust(vec2 p, float t){ float c = 0.0; for (int i = 0; i < 3; i++) { p = p * 1.6 + vec2(sin(p.y * 0.9 + t), cos(p.x * 0.8 - t * 1.1)); c += 0.45 / (1.0 + 7.0 * abs(sin(p.x) + cos(p.y))); } return c; }`)
+        .replace('#include <color_fragment>', '#include <color_fragment>\nvec3 sd = texture2D(uSand, vCW.xz * 0.11).rgb * 0.6 + texture2D(uSand, vCW.xz * 0.013).rgb * 0.6; diffuseColor.rgb *= sd;')
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * uCaust * caust(vCW.xz * 0.22, uT * 0.9) * exp(-max(uSea - vCW.y, 0.0) / 22.0);');
     };
     this.bed = new THREE.Mesh(bg, this.bedMat); g.add(this.bed);   // no crisp shadows: light this deep is diffuse
     this.bedAt = null; this.bedT = 0;
+    this.bedU.uSand = { value: sandTex() };
+    // reefs, kelp, wrecks and animals
+    this.life = new SeaLife(g);
+    this.bedH = (x, z) => { const geo = W.toGeo(x, z), e = W.rawElev(geo.lat, geo.lon); return Math.min(e, W.SEA - 0.4) + Math.sin(x * 0.07) * Math.cos(z * 0.06) * 0.8 + Math.sin(x * 0.23 + z * 0.19) * 0.35; };
+    // the boat's floodlights, for the deep and the night (always in the scene: adding a light later recompiles every shader)
+    this.lamp = new THREE.SpotLight(0xdff4ff, 0, 90, 0.55, 0.6, 1.6); scene.add(this.lamp, this.lamp.target);
   }
 
   buildBed(cx, cz) {
@@ -134,7 +151,7 @@ float side = sin(3.14159 * vUv.x); side *= side; float along = pow(vUv.y, 1.6) *
     W.waterLight(active ? depth : 0);
     if (active !== this.on) W.setTerrainVisible(!active);
     this.group.visible = active; this.on = active;
-    if (!active) { this.bedAt = null; return; }
+    if (!active) { this.bedAt = null; this.lamp.intensity = 0; return; }
     const cp = camera.position, t = performance.now() / 1000, day = W.env.day, sun = W.env.sunDir;
     // water colour and visibility: light green-blue near the surface, darkening to indigo and black with depth
     const k = Math.exp(-depth / 70), lum = 0.1 + 0.9 * day;
@@ -171,5 +188,11 @@ float side = sin(3.14159 * vUv.x); side *= side; float along = pow(vUv.y, 1.6) *
       this.buildBed(cp.x, cp.z);
     }
     this.bedU.uT.value = t; this.bedU.uCaust.value = sun.y > 0 ? day * 0.9 : 0;
+    // sea life, and the floodlights when it is dark
+    const geo = W.toGeo(cp.x, cp.z);
+    this.life.update(camera, dt, depth, this.bedH, geo.lat, day);
+    const dark = Math.min(1, Math.max(0, (depth - 40) / 120) + (1 - day) * 0.9);
+    this.lamp.intensity = dark * 9000; camera.getWorldDirection(this.lamp.target.position); this.lamp.position.copy(cp).addScaledVector(this.lamp.target.position, -2); this.lamp.target.position.multiplyScalar(30).add(cp);
+    if (depth > 250) sn.uCol.value.setRGB(0.25, 0.75, 0.85).multiplyScalar(0.55);   // bioluminescent plankton in the deep
   }
 }

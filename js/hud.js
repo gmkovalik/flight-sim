@@ -153,7 +153,7 @@ export class Hud {
       if (w.gun) rows.push(['Gun', cs.ammo.gun, w.gun.name + (pl.wsel === 'gun' ? ' ◂' : ''), pl.wsel === 'gun' ? YEL : null]);
       if (w.mg) rows.push(['Coax', cs.ammo.mg, w.mg.name.replace(' coax', '') + (pl.wsel === 'mg' ? ' ◂' : ''), pl.wsel === 'mg' ? YEL : null]);
       if (w.torp) rows.push(['Torpedo', cs.ammo.torp, w.torp.name + (pl.wsel === 'torp' ? ' ◂' : ''), pl.wsel === 'torp' ? YEL : null]);
-      for (const m of w.missiles || []) rows.push([m.t === 'radar' ? 'SAM' : 'Missile', cs.ammo[m.t] || 0, m.name + ((pl.cls === 'sub' ? pl.wsel === 'agm' : cs.wpn === m.t) ? ' ◂' : ''), (pl.cls === 'sub' ? pl.wsel === 'agm' : cs.wpn === m.t) && pl.cls !== 'tank' ? YEL : null]);
+      for (const m of w.missiles || []) { const on = pl.cls === 'sub' ? pl.wsel === m.t : cs.wpn === m.t; rows.push([m.label || (m.t === 'radar' ? 'SAM' : 'Missile'), cs.ammo[m.t] || 0, m.name + (on ? ' ◂' : ''), on && pl.cls !== 'tank' ? (m.label === 'Nuclear' || m.label === 'Nuc torp' ? '#ff6a4d' : YEL) : null]); }
       rows.push([pl.cls === 'sub' ? 'Decoys' : pl.cls === 'ship' ? 'Chaff' : 'Smoke', cs.ammo.flares, '']);
       const g = pl.curGun(); if (g && g.rps < 1) rows.push(['Reload', pl.reload > 0 ? pl.reload.toFixed(1) + ' s' : 'READY', pl.fcs ? (pl.aligned ? 'FCS solution · on target' : 'FCS laying gun') : 'Manual aim', pl.reload > 0 ? AMBER : OK]);
     }

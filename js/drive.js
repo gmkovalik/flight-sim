@@ -26,14 +26,14 @@ export const VEHICLES = [
   { id: 'v_pickup', cat: 'Cars and trucks', cls: 'car', name: 'Pickup truck', body: 'pickup', paint: '#a32020', mass: 2400, power: 290, vmax: 50, vrev: 9, cda: 1.05, crr: 0.014, wheelbase: 3.7, grip: 0.88, fuel: 74, fuelName: 'Petrol', bsfc: 0.28, idle: 0.0004, armor: 1.3, crew: '1 + 4', gears: 10,
     desc: 'Full-size pickup with a 290 kW V8 and a 100 litre tank.' },
   { id: 'v_humvee', cat: 'Cars and trucks', cls: 'car', name: 'HMMWV M1114 (armed)', body: 'humvee', paint: '#8b7d5a', mil: true, mass: 5500, power: 142, vmax: 31, vrev: 6, cda: 1.5, crr: 0.02, wheelbase: 3.3, grip: 0.8, fuel: 79, fuelName: 'JP-8', bsfc: 0.24, idle: 0.0006, armor: 2.5, crew: '4', gears: 4,
-    weapons: { gun: { name: 'M2 .50 cal', rounds: 800, rps: 9.5, vel: 890, dmg: 9, spread: 0.004, range: 1800 }, missiles: [{ t: 'agm', name: 'BGM-71 TOW', n: 4 }], bombs: null }, flares: 8, smoke: true,
-    desc: 'Up-armoured Humvee, 6.5 litre turbo-diesel. Roof ring mount with an M2 .50 cal machine gun and a TOW anti-tank missile launcher (range 3.75 km). Supply trucks bring fuel and ammunition (O).' },
+    weapons: { gun: { name: 'M2 .50 cal', rounds: 800, rps: 9.5, vel: 890, dmg: 9, spread: 0.004, range: 1800 }, missiles: [{ t: 'agm', name: 'BGM-71 TOW', n: 4 }, { t: 'davy', name: 'M29 Davy Crockett (W54, 20 t)', n: 1, label: 'Nuclear' }], bombs: null }, flares: 8, smoke: true,
+    desc: 'Up-armoured Humvee, 6.5 litre turbo-diesel. Roof ring mount with an M2 .50 cal machine gun and a TOW anti-tank missile launcher (range 3.75 km), plus one M29 Davy Crockett recoilless nuclear round (R selects it; it lobs about 2 km, so fire it from far enough away). Supply trucks bring fuel and ammunition (O).' },
   { id: 'v_m1', cat: 'Armour', cls: 'tank', name: 'M1A2 Abrams', body: 'tank', style: 'm1', paint: '#a38f68', mil: true, mass: 66800, power: 1120, vmax: 18.6, vrev: 11, cda: 6, crr: 0.03, grip: 0.75, fuel: 1500, fuelName: 'JP-8', bsfc: 0.38, idle: 0.0085, armor: 7, crew: '4', turbine: true,
     weapons: { gun: { name: 'M256 120 mm', rounds: 42, rps: 1 / 6, vel: 1650, dmg: 170, spread: 0.0004, he: 0.9, shell: true, range: 4000 }, mg: { name: 'M240 7.62 mm coax', rounds: 10800, rps: 12, vel: 850, dmg: 4, spread: 0.004, range: 1100 }, missiles: [], bombs: null }, flares: 24, smoke: true,
     desc: 'Main battle tank. 1,500 hp AGT1500 gas turbine (thirsty: about 1,900 litres for 400 km), governed to 67 km/h. 120 mm smoothbore with a laser-rangefinder fire-control computer, coaxial machine gun, smoke grenades.' },
   { id: 'v_ddg', cat: 'Ships', cls: 'ship', hull: 'destroyer', name: 'Arleigh Burke-class destroyer', mil: true, mass: 9.2e6, power: 78000, vmax: 16.7, tau: 34, turnR: 460, fuel: 1.3e6, fuelName: 'F-76 marine diesel', burnFull: 5, hotel: 0.15, armor: 10, crew: '330', turbine: true, ciws: true,
-    weapons: { gun: { name: 'Mk 45 5-inch/62', rounds: 600, rps: 0.33, vel: 808, dmg: 80, spread: 0.0012, he: 1.6, shell: true, range: 24000 }, missiles: [{ t: 'agm', name: 'RGM-84 Harpoon', n: 8 }, { t: 'radar', name: 'SM-2 Standard', n: 24 }], bombs: null }, flares: 60,
-    desc: 'Guided-missile destroyer, 155 m, four LM2500 gas turbines (100,000 shp), more than 30 knots — about 32 at flank speed. 5-inch gun, Harpoon anti-ship and SM-2 air-defence missiles from the vertical launchers, automatic Phalanx CIWS, chaff. Refuels at sea from a fleet oiler (UNREP).' },
+    weapons: { gun: { name: 'Mk 45 5-inch/62', rounds: 600, rps: 0.33, vel: 808, dmg: 80, spread: 0.0012, he: 1.6, shell: true, range: 24000 }, missiles: [{ t: 'agm', name: 'RGM-84 Harpoon', n: 8 }, { t: 'radar', name: 'SM-2 Standard', n: 24 }, { t: 'tlam', name: 'BGM-109 Tomahawk', n: 16, label: 'Cruise' }, { t: 'tlamn', name: 'TLAM-N (W80, 150 kt)', n: 2, label: 'Nuclear' }], bombs: null }, flares: 60,
+    desc: 'Guided-missile destroyer, 155 m, four LM2500 gas turbines (100,000 shp), more than 30 knots — about 32 at flank speed. 5-inch gun, Harpoon anti-ship and SM-2 air-defence missiles, Tomahawk land-attack cruise missiles (conventional and nuclear) from the vertical launchers, automatic Phalanx CIWS, chaff. Refuels at sea from a fleet oiler (UNREP).' },
   { id: 'v_pc', cat: 'Ships', cls: 'ship', hull: 'patrol', name: 'Patrol boat (Cyclone-class)', mil: true, mass: 3.3e5, power: 10000, vmax: 18, tau: 10, turnR: 110, fuel: 4e4, fuelName: 'F-76 marine diesel', burnFull: 0.65, hotel: 0.01, armor: 1.8, crew: '28',
     weapons: { gun: { name: 'Mk 38 25 mm', rounds: 900, rps: 3, vel: 1100, dmg: 14, spread: 0.002, he: 0.25, shell: true, range: 4000 }, missiles: [{ t: 'agm', name: 'BGM-176 Griffin', n: 6 }], bombs: null }, flares: 20,
     desc: '45 m coastal patrol ship, four diesels, 35 knots. 25 mm chain gun and Griffin missiles.' },
@@ -42,8 +42,8 @@ export const VEHICLES = [
   { id: 'v_box', cat: 'Ships', cls: 'ship', hull: 'container', name: 'Container ship (300 m)', mass: 1.5e8, power: 60000, vmax: 12.6, tau: 380, turnR: 950, fuel: 8e6, fuelName: 'Heavy fuel oil', burnFull: 2.6, hotel: 0.12, armor: 9, crew: '24',
     desc: '14,000 TEU container ship. It takes minutes to gather way and a kilometre and a half to turn. Bunkering within 2 km of the coast.' },
   { id: 'v_ssn', cat: 'Submarines', cls: 'sub', name: 'Virginia-class attack submarine', mil: true, mass: 7.9e6, power: 30000, vmax: 10.3, vsub: 18, tau: 46, turnR: 380, nuclear: true, testDepth: 240, crushDepth: 450, axis: 3.4, armor: 2.5, crew: '135',
-    weapons: { gun: null, torp: { name: 'Mk 48 ADCAP', n: 12 }, missiles: [{ t: 'agm', name: 'UGM-84 Harpoon', n: 4 }], bombs: null }, flares: 12,
-    desc: 'Nuclear attack submarine, 115 m, 20 knots surfaced (wave-making drag) and 35 knots deep, where it is fastest, test depth about 240 m. Mk 48 wire-guided torpedoes, tube-launched Harpoons, noisemakers. Nuclear powered: it never needs fuel.' },
+    weapons: { gun: null, torp: { name: 'Mk 48 ADCAP', n: 16 }, missiles: [{ t: 'agm', name: 'UGM-84 Harpoon', n: 4 }, { t: 'tlam', name: 'BGM-109 Tomahawk', n: 12, label: 'Cruise' }, { t: 'tlamn', name: 'TLAM-N (W80, 150 kt)', n: 2, label: 'Nuclear' }, { t: 'ntorp', name: 'Mk 45 ASTOR (W34, 11 kt)', n: 2, label: 'Nuc torp' }], bombs: null }, flares: 12,
+    desc: 'Nuclear attack submarine, 115 m, 20 knots surfaced (wave-making drag) and 35 knots deep, where it is fastest, test depth about 240 m. Space or Enter fires the selected weapon, R selects: Mk 48 wire-guided torpedoes, tube-launched Harpoons, Tomahawk cruise missiles from the bow vertical launchers (conventional or TLAM-N nuclear, fired at the designated target or 40 km ahead), and the Mk 45 ASTOR nuclear torpedo. Noisemakers. Nuclear powered: it never needs fuel.' },
 ];
 for (const s of VEHICLES) { s.mtow = s.mass; s.eng = { type: s.turbine ? 'turbofan' : 'piston', blades: 2, n: 1 }; s.flares = s.flares || 0; }
 export const VEHICLE_MAP = new Map(VEHICLES.map(v => [v.id, v]));
@@ -359,7 +359,11 @@ export class Vehicle {
   fireMissile(cs) {
     const w = this.spec.weapons; if (!w) { this.say('Unarmed'); return; }
     if (this.cls === 'sub' && this.wsel === 'torp') return this.fireTorpedo(cs);
+    if (this.cls === 'sub' && this.wsel === 'ntorp') return this.fireTorpedo(cs, true);
+    if (this.cls === 'sub') cs.wpn = this.wsel;
     const t = cs.wpn;
+    if (t === 'tlam' || t === 'tlamn') return this.fireCruise(cs, t === 'tlamn');
+    if (t === 'davy') return this.fireDavy(cs);
     if (!(cs.ammo[t] > 0)) { this.say('No ' + (cs.wpnNames[t] || 'missiles') + ' left'); return; }
     if (this.cls === 'sub' && this.depth > 40) { this.say('Come up to 40 m or shallower to launch Harpoon'); return; }
     if (!cs.locked) { this.say(cs.sel ? 'No lock yet — wait for the lock tone' : 'No target — look at one or press T'); return; }
@@ -371,15 +375,52 @@ export class Vehicle {
     this.firedT = 6;
     this.say((cs.wpnNames[t] || 'Missile') + ' away — ' + cs.sel.name);
   }
-  fireTorpedo(cs) {
-    if (!(cs.ammo.torp > 0)) { this.say('Torpedo room: all tubes empty'); return; }
-    const f = fwdOf(this.hdg), from = this.pos.clone().addScaledVector(f, this.model.len * 0.45);
+  fireTorpedo(cs, nuke) {
+    const key = nuke ? 'ntorp' : 'torp';
+    if (!(cs.ammo[key] > 0)) { this.say(nuke ? 'No ASTOR nuclear torpedoes left' : 'Torpedo room: all tubes empty'); return; }
+    if (this.reload > 0) return;
+    const f = fwdOf(this.hdg), r = rightOf(this.hdg), tube = (this.tube = ((this.tube || 0) + 1) % 4);
+    const from = this.pos.clone().addScaledVector(f, this.model.len * 0.42).addScaledVector(r, (tube % 2 ? 1 : -1) * 1.6); from.y += tube < 2 ? 0.9 : -0.9;
     let dir = f.clone(), tgt = cs.sel && cs.sel.alive && cs.sel.kind === 'ship' ? cs.sel : null;
     if (tgt) { dir.set(tgt.pos.x - from.x, 0, tgt.pos.z - from.z).normalize(); }
-    ordnance.push(new Torpedo(this.scene, 'player', from, dir, tgt, { speed: 28, range: 38000, dmg: 420, depth: Math.max(8, this.depth + 3) }));
-    if (!cs.fx.infAmmo) cs.ammo.torp--;
-    this.firedT = 10; cs.fx.sound('launch', from, 0.4);
-    this.say('Torpedo away' + (tgt ? ' — wire-guided on ' + tgt.name : ' — running straight, it will search when it is 400 m out'));
+    const o = nuke ? { speed: 21, range: 14000, dmg: 0, depth: Math.max(15, this.depth + 3), nuke: 11 } : { speed: 28, range: 38000, dmg: 420, depth: Math.max(8, this.depth + 3) };
+    ordnance.push(new Torpedo(this.scene, 'player', from, dir, tgt, o));
+    if (!cs.fx.infAmmo) cs.ammo[key]--;
+    this.firedT = 10; this.reload = 1.2; cs.fx.sound('launch', from, 0.4);
+    for (let i = 0; i < 14; i++) cs.smoke.emit(from.clone().addScaledVector(f, i * 0.6), new THREE.Vector3((Math.random() - 0.5) * 2, 1.5 + Math.random() * 2, (Math.random() - 0.5) * 2), 2.5, 0.4, 1.6, [0.9, 0.96, 1, 0.6], [1, 1, 1, 0], 0.5, 1.5);   // impulse bubble
+    if (nuke) this.say('ASTOR away' + (tgt ? ' on ' + tgt.name : '') + ' — 11 kt, it detonates on the target or at 14 km. Open the range: 5 km or more!', 5);
+    else this.say('Torpedo away' + (tgt ? ' — wire-guided on ' + tgt.name : ' — running straight, it will search when it is 400 m out'));
+  }
+  // Tomahawk land-attack missile: from the vertical launchers, at the designated target (any contact or a ground point)
+  // or 40 km straight ahead; the nuclear TLAM-N airbursts over the target
+  fireCruise(cs, nuke) {
+    const key = nuke ? 'tlamn' : 'tlam';
+    if (!(cs.ammo[key] > 0)) { this.say('No ' + (nuke ? 'TLAM-N' : 'Tomahawks') + ' left'); return; }
+    if (this.cls === 'sub' && this.depth > 60) { this.say('Come up to 60 m or shallower to launch Tomahawk'); return; }
+    if (!cs.nukes) return;
+    const f = fwdOf(this.hdg), p = this.cls === 'sub' ? [0, 2, -this.model.len * 0.36] : SHIP_VLS[this.spec.hull] || [0, 4, -40];
+    const from = new THREE.Vector3(...p).applyQuaternion(this.q).add(this.pos);
+    let target = cs.sel && cs.sel.alive !== false ? cs.sel : null, name = target ? target.name : '';
+    if (!target) { const q = this.pos.clone().addScaledVector(f, 40000); q.y = Math.max(W.SEA, W.heightLocal(q.x, q.z)) + 2; target = q; name = 'a point 40 km ahead'; }
+    cs.nukes.launchCruise(from, this.hdg, target, { nuclear: nuke, kt: 150 });
+    if (!cs.fx.infAmmo) cs.ammo[key]--;
+    this.firedT = 8; cs.fx.sound('launch', from, 1);
+    this.say((nuke ? 'TLAM-N away — 150 kt airburst over ' : 'Tomahawk away — ') + name + (nuke ? '. Stay 20 km clear.' : ''), 5);
+  }
+  // M29 Davy Crockett: a recoilless rifle lobbing a 20-ton W54 about 2 km (at the target if one is designated)
+  fireDavy(cs) {
+    if (!(cs.ammo.davy > 0)) { this.say('No Davy Crockett rounds left'); return; }
+    const from = this.muzzle(new THREE.Vector3()).add(new THREE.Vector3(0, 0.4, 0)), V = 150, dir = new THREE.Vector3();
+    const sel = cs.sel && cs.sel.alive ? cs.sel : null;
+    if (!(sel && aimBallistic(from, sel.pos, (sel.vel || ZERO).clone().sub(this.vel), V, dir) != null)) {
+      dir.copy(this.aimDir).setY(0).normalize(); const th = 0.5 * Math.asin(Math.min(1, 2000 * G / (V * V))); dir.multiplyScalar(Math.cos(th)).setY(Math.sin(th));
+    }
+    const range = sel ? Math.hypot(sel.pos.x - from.x, sel.pos.z - from.z) : 2000;
+    if (range < 500) { this.say('Too close: the W54 needs at least 500 m (and 1 km is better)'); return; }
+    cs.fireShell(from, dir, this.vel, { vel: V, dmg: 50, he: 0, spread: 0.002 }, 'player');
+    cs.bullets[cs.bullets.length - 1].nuke = 0.02; cs.bullets[cs.bullets.length - 1].max = 60;
+    if (!cs.fx.infAmmo) cs.ammo.davy--;
+    this.firedT = 6; this.say('Davy Crockett away — ' + (range / 1000).toFixed(1) + ' km. Take cover!', 4);
   }
   countermeasure(cs) {
     if (!(cs.ammo.flares > 0)) { this.say(this.cls === 'sub' ? 'No noisemakers left' : this.cls === 'ship' ? 'No chaff left' : 'No smoke grenades left'); return; }
@@ -407,11 +448,15 @@ export class Vehicle {
     if (sea && (c === 'KeyW' || (c === 'ArrowUp' && this.cls === 'ship'))) { this.order = Math.min(4, this.order + 1); this.say('Engine order: ' + ORDER_NAMES[this.order + 3], 1.6); return true; }
     if (sea && (c === 'KeyS' || (c === 'ArrowDown' && this.cls === 'ship'))) { this.order = Math.max(-3, this.order - 1); this.say('Engine order: ' + ORDER_NAMES[this.order + 3], 1.6); return true; }
     if (this.cls === 'sub' && c === 'KeyP') { this.depthOrder = e.shiftKey ? 0 : 18; this.say(e.shiftKey ? 'Surface, surface, surface' : 'Make your depth 18 m — periscope depth', 2); return true; }
-    if (this.cls === 'sub' && c === 'Space') { this.ping(cs); return true; }
+    if (this.cls === 'sub' && c === 'Space') { if (e.shiftKey) this.ping(cs); else if (!e.repeat) this.fireMissile(cs); return true; }
     if (c === 'KeyR') {
       const w = this.spec.weapons; if (!w) { this.say('Unarmed'); return true; }
       if (this.cls === 'tank') { this.wsel = this.wsel === 'gun' ? 'mg' : 'gun'; this.say('Selected ' + this.curGun().name); }
-      else if (this.cls === 'sub') { this.wsel = this.wsel === 'torp' ? 'agm' : 'torp'; this.say('Selected ' + (this.wsel === 'torp' ? 'Mk 48 torpedo' : 'UGM-84 Harpoon')); if (this.wsel === 'agm') cs.wpn = 'agm'; }
+      else if (this.cls === 'sub') {
+        const order = ['torp', ...w.missiles.map(m => m.t)].filter(t => cs.ammo[t] > 0); if (!order.length) { this.say('All weapons expended'); return true; }
+        this.wsel = order[(order.indexOf(this.wsel) + 1) % order.length]; if (this.wsel !== 'torp' && this.wsel !== 'ntorp') cs.wpn = this.wsel;
+        this.say('Selected ' + (this.wsel === 'torp' ? 'Mk 48 ADCAP torpedo' : cs.wpnNames[this.wsel]));
+      }
       else { const order = (w.missiles || []).map(m => m.t).filter(t => cs.ammo[t] > 0); if (order.length) { cs.wpn = order[(order.indexOf(cs.wpn) + 1) % order.length]; cs.lockT = 0; this.say('Selected ' + cs.wpnNames[cs.wpn]); } else this.say('No missiles left'); }
       return true;
     }
@@ -512,7 +557,11 @@ class Torpedo {
     }
     if (this.dist > o.range || seabed(this.p.x, this.p.z) > this.p.y) this.end(cs, false);
   }
-  end(cs, boom) { this.alive = false; this.scene.remove(this.mesh); if (boom) cs.explosion(new THREE.Vector3(this.p.x, W.SEA, this.p.z), 2.4); }
+  end(cs, boom) {
+    this.alive = false; this.scene.remove(this.mesh);
+    if (this.o.nuke && cs.nukes) { cs.nukes.detonate(this.p.clone(), this.o.nuke, 'water'); cs.fx.msg('ASTOR detonation', 3); return; }
+    if (boom) cs.explosion(new THREE.Vector3(this.p.x, W.SEA, this.p.z), 2.4);
+  }
 }
 export function updateOrdnance(dt, cs, pl) {
   for (const t of ordnance) if (t.alive) t.update(dt, cs, pl);

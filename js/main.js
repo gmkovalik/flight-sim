@@ -9,6 +9,7 @@ import { Combat, Warship, Bandit } from './combat.js';
 import { VEHICLES, VEHICLE_MAP, Vehicle, Service, setupBattle, updateOrdnance, shiftOrdnance, resetOrdnance, ordnanceList, vehicleModel } from './drive.js';
 import { Hud } from './hud.js';
 import { Underwater } from './underwater.js';
+import { Strike } from './strike.js';
 import { Sound } from './audio.js';
 import { Ops, seatsOf, parseWaypoint } from './ops.js';
 import { Atc } from './atc.js';
@@ -49,6 +50,7 @@ const fx = {
   msg: (t, d) => toast(t, d), infAmmo: false, invuln: false,
 };
 const combat = new Combat(scene, fx);
+const strike = new Strike(scene); strike.sound = fx.sound; combat.nukes = strike;
 const service = new Service(scene, combat, (t, d) => toast(t, d), AIRCRAFT);
 const ops = new Ops(scene, { toast: (t, d) => toast(t, d), say: (t, k) => S.voice && snd.say(t, k, 0) });
 const atc = new Atc(ops, { toast: (t, d) => toast(t, d), say: (t, k) => S.voice && snd.say(t, k, 2), voice: () => S.voice });
@@ -377,7 +379,7 @@ function renderKeys() {
     t('Air traffic control', [[k('`') + ' or ' + k("'"), 'Radio menu (or click RADIO in the ATC box, top right); then ' + k('1') + '–' + k('9') + ' to choose: IFR clearance, pushback, taxi, ready for departure, higher / lower, direct, descent, landing, going around, mayday'], ['', 'Controllers hand you from Clearance → Ground → Tower → Departure → Center → Approach → Tower → Ground. Fly the assigned altitude and heading (shown in the box; Set AP copies them to the autopilot). Deviations, takeoffs or landings without a clearance and speeding below 10,000 ft are noted in the flight result'], ['', 'Traffic advisories call out nearby aircraft; TRAFFIC warns when one is within about a mile']]) +
     t('Airports, taxiing and airline flights', [[k('6'), 'Ask ground control for a taxi route (to the runway, or to a stand after landing): green centreline lights lead the way, red stop bars at the hold line'], [k('7'), 'Pushback from the gate (doors closed); ' + k('A D') + ' swing the tail, ' + k('7') + ' again to stop'], [k('8'), 'Taxi assist: speed hold (you steer) → auto-taxi along the route → off. ' + k('Shift Ctrl') + ' change the taxi speed'], [k('9'), 'Doors open / closed (parking brake set). At a gate the jet bridge connects and passengers board or leave'], [k('0'), 'Operations panel on / off'], [k('A D'), 'On the ground below 40 kt also steer the nosewheel'], [k('.'), 'On the ground: speed up boarding ×10 / ×60 · in flight with the autopilot on: time ×2 / ×4'], [k('Shift') + '+' + k('P'), 'Autopilot NAV: fly the flight plan, then the final approach'], ['', 'Stop at the hold line and wait for the takeoff clearance. After landing, follow the docking display at the stand: stop on STOP and set the parking brake']]) +
     t('Views and display', [[k('Tab'), 'Next camera'], [k('1 2 3 4 5'), 'Cockpit, chase, orbit, fly-by, tower'], ['Mouse drag', 'Look around / orbit'], ['Wheel', 'Zoom'], [k('H'), 'HUD and data on / off'], [k('M'), 'Moving map'], [k('I'), 'Instrument panel'], [k('Esc'), 'Pause menu']]) +
-    t('Combat', [[k('Space'), 'Guns (hold)'], [k('Enter'), 'Fire selected missile'], [k('R'), 'Select IR / radar / air-to-ground missile'], [k('T'), 'Next target (the sim also auto-tracks what you look at)'], [k('U'), 'Designate / lock what is in the centre of view (or a ground point)'], [k('K'), 'Radar range'], [k('Shift') + k('K'), 'Radar on / standby'], [k('J'), 'Target camera'], [k('N'), 'Release bomb (follow the CCIP pipper)'], [k('C'), 'Flares']]) +
+    t('Combat', [[k('Space'), 'Guns (hold)'], [k('Enter'), 'Fire selected missile'], [k('R'), 'Select IR / radar / air-to-ground missile'], [k('T'), 'Next target (the sim also auto-tracks what you look at)'], [k('U'), 'Designate / lock what is in the centre of view (or a ground point)'], [k('K'), 'Radar range'], [k('Shift') + k('K'), 'Radar on / standby'], [k('J'), 'Target camera'], [k('N'), 'Release bomb (follow the CCIP pipper)'], [k('Shift') + k('N'), 'Release a B61 nuclear bomb (bomb-carrying aircraft; above 3,000 ft, then get 15 km clear)'], [k('C'), 'Flares']]) +
     t('Zoom', [[k('Z'), 'Zoom 1× / 2× / 4× / 8×'], [k('X'), 'Hold to zoom in close'], ['Mouse wheel', 'Zoom (cockpit) / camera distance']]) +
     t('Fuel and ammunition (all vehicles and aircraft)', [[k('O'), 'Call for fuel / rearm (press again to stop). Aircraft: stop on an airfield, parking brake (Shift+B), throttle idle. In the air: call a tanker (F-16, F-22, A-10, B-52 boom; F/A-18 probe), then fly formation behind it; ' + k('Shift') + '+' + k('O') + ' sends it home'], ['', 'Cars: O points you to the nearest real petrol station, then stop there and press O. Humvee and tank: supply trucks drive up. Warships: a fleet oiler comes alongside (UNREP), hold course at 5–16 kt. Yacht: within 300 m of shore. Submarine: nuclear, never refuels'], [k('.'), 'Speed up the service time ×1 / ×10 / ×60']]) +
     t('Cars and tanks', [[k('W S') + ' / ' + k('↑ ↓'), 'Accelerate / brake and reverse'], [k('A D') + ' / ' + k('← →'), 'Steer (tanks pivot on the spot)'], [k('B'), 'Hand brake'], [k('E'), 'Engine on / off'], ['Mouse drag', 'Look around: the turret or roof gun follows your view'], [k('Space'), 'Fire the gun (hold) · tanks: the fire-control computer lays the gun on a selected target'], [k('R'), 'Tank: main gun / coax machine gun · Humvee: TOW missile'], [k('Enter'), 'Fire missile (needs lock)'], [k('C'), 'Smoke grenades'], [k('1'), 'Inside view: driver\'s seat or the tank driver\'s periscopes; press 1 again for the gunner\'s sight or roof gun']]) +
@@ -476,7 +478,7 @@ async function startDrive(spec) {
   $('loading').classList.remove('show');
   state = 'fly'; flightStart = performance.now(); crashT = 0;
   applySettings();
-  $('hint').textContent = 'Esc menu · Tab camera · H HUD · M map · O refuel / rearm · ' + (sea ? 'W/S engine order · A/D rudder' + (spec.cls === 'sub' ? ' · ↑/↓ depth · P periscope depth' : '') : 'W/S drive · A/D steer · B brake') + (spec.cls === 'sub' ? ' · Enter torpedo · Space sonar ping' : spec.weapons ? ' · Space fire · Enter missile' : '');
+  $('hint').textContent = 'Esc menu · Tab camera · H HUD · M map · O refuel / rearm · ' + (sea ? 'W/S engine order · A/D rudder' + (spec.cls === 'sub' ? ' · ↑/↓ depth · P periscope depth' : '') : 'W/S drive · A/D steer · B brake') + (spec.cls === 'sub' ? ' · Space fire · R weapon · Shift+Space sonar ping' : spec.weapons ? ' · Space fire · Enter missile' : '');
 }
 
 async function startFlight() {
@@ -669,7 +671,7 @@ addEventListener('keydown', e => {
     case 'KeyI': S.panel = !S.panel; save(); break;
     case 'KeyR': combat.cycleWeapon(); break;
     case 'Enter': case 'NumpadEnter': if (sp.weapons) combat.playerMissile(); break;
-    case 'KeyN': if (sp.weapons) combat.playerBomb(); break;
+    case 'KeyN': if (e.shiftKey) combat.playerNuke(); else if (sp.weapons) combat.playerBomb(); break;
     case 'KeyT': combat.cycleTarget(); if (combat.sel) toast('Target: ' + combat.sel.name); break;
     case 'KeyU': combat.designate(); break;
     case 'KeyZ': zoomLevel = ZOOMS[(ZOOMS.indexOf(zoomLevel) + 1) % ZOOMS.length]; toast('Zoom ' + zoomLevel + '×', 1); break;
@@ -950,7 +952,7 @@ W.setFx({
   splinter: (p, h) => { const v = new THREE.Vector3(); for (let i = 0; i < 14; i++) { v.set((Math.random() - 0.5) * 12, Math.random() * 8, (Math.random() - 0.5) * 12); combat.smoke.emit(p, v, 1.5 + Math.random(), 0.4, 1.2, [0.25, 0.4, 0.2, 0.9], [0.35, 0.3, 0.2, 0], 1.5, -6); } },
 });
 { // weapons knock down buildings and trees too
-  window.__fs = { combat, service, get plane() { return plane; }, get model() { return model; }, camera, W, look, setView: v => setView(v) };   // console debugging handle
+  window.__fs = { combat, service, strike, get plane() { return plane; }, get model() { return model; }, camera, W, look, setView: v => setView(v) };   // console debugging handle
   const ex = combat.explosion.bind(combat);
   combat.explosion = (p, size = 1, sound = true) => { ex(p, size, sound); W.blast(p, 14 * size); };
 }
@@ -1165,6 +1167,7 @@ function tick(t) {
   if (inside) { plane.interior.update(plane, { dt, cs: combat, torps: ordnanceList(), units: S.units }); if (plane.interior.render) plane.interior.render(renderer, scene, plane, combat); }
   const camDepth = W.SEA - camera.position.y, underwater = !!plane && !inside && camDepth > 0.4;
   uw.update(camera, underwater, camDepth, dt);
+  if (state === 'fly' || state === 'end' || strike.active) strike.update(state === 'paused' ? 0 : dt * (plane && plane.isVehicle ? seaWarp : 1), camera, combat);
   if (plane) hud.draw({ plane, camera, combat, combatOn: !!(isCombat() || plane.spec.mil), view, units: S.units, hudOn, mapOn, panel: S.panel, cockpit3d: S.cockpit3d, hudAlways: S.hudAlways, scheme: S.scheme, agl: plane.agl, pullUp: plane._warn?.pullUp, gearWarn: plane._warn?.gearWarn,
     service: service.status(plane), mapMarks: service.marks(), torpedoes: ordnanceList(), underwater, inside, seaWarp: plane.isVehicle ? seaWarp : simRate, camDepth, scopeUp: camState.scopeUp !== false,
     ops: plane.isVehicle ? null : ops.hud(), ta: !plane.isVehicle && atc.ta, mapPaths: plane.isVehicle ? null : ops.mapPaths(hud.mapRange) });
