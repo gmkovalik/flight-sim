@@ -877,11 +877,13 @@ export function buildAircraft(spec, opts = {}) {
   // pod centre height: slung under the wing, but never lower than the real ground clearance with the
   // gear down (big fans are close-coupled ahead of the wing, as on the 737 and A320)
   const propY = st => Math.max(wyAt(st) + (e.high ? -0.2 : 0.05), -g.gear.h + e.r + 0.3);   // prop tips clear the ground
-  const podY = st => Math.max(wyAt(st) - e.r * 1.45, -g.gear.h + e.r + 0.25 + e.r * 0.15);
-  // swept pylon joining a pod to the wing
-  const addPylon = (x, y, z, r, len) => {
-    const pg = panel(len * 0.95, len * 0.75, r * 1.35, 24, 0, 0.11); pg.rotateZ(Math.PI / 2);
-    const py = new THREE.Mesh(pg, skin); py.position.set(x, y + r * 0.78, z - len / 2 + len * 0.12); root.add(py);
+  // ...but never so high that the cowl rises above the wing: the top of the pod tucks just under the wing surface
+  const podY = st => Math.min(wyAt(st) - e.r * 1.02, Math.max(wyAt(st) - e.r * 1.45, -g.gear.h + e.r + 0.25 + e.r * 0.15));
+  // swept pylon from the top of the pod up into the underside of the wing (no taller, so it never shows through)
+  const addPylon = (x, y, z, r, len, st) => {
+    const y0 = y + r * 0.78, hgt = Math.max(0.15, wyAt(st) - 0.05 - y0);
+    const pg = panel(len * 0.95, len * 0.75, hgt, 24, 0, 0.11); pg.rotateZ(Math.PI / 2);
+    const py = new THREE.Mesh(pg, skin); py.position.set(x, y0, z - len / 2 + len * 0.12); root.add(py);
   };
   const addProp = (x, y, z, r, blades, nac) => {
     const grp = new THREE.Group(); grp.position.set(x, y, z);
@@ -903,7 +905,7 @@ export function buildAircraft(spec, opts = {}) {
       const x = s * st, z = leAt(st) - e.len * 0.3, y = podY(st);
       if (e.twin) { addPod(x - e.r * 1.05, y, z, e.r, e.len, skin); addPod(x + e.r * 1.05, y, z, e.r, e.len, skin); }
       else addPod(x, y, z, e.r, e.len, skin);
-      addPylon(x, y, z, e.r, e.len);
+      addPylon(x, y, z, e.r, e.len, st);
     }
   } else if (e.kind === 'prop') {
     const blades = spec.eng.blades || 3;
