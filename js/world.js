@@ -157,8 +157,14 @@ function rwLocal(rw, lat, lon) {
   return { along: dx * rw.ux + dz * rw.uz, across: -dx * rw.uz + dz * rw.ux };
 }
 function rwElevAt(rw, along) { return rw.e1 + (rw.e2 - rw.e1) * Math.min(1, Math.max(0, along / rw.len)); }
+// Airport ground (taxiways, aprons, stands; see airport.js) is levelled to the airport's elevation. Each zone
+// gives a weight: 1 on the pavement, falling to 0 over its blend distance.
+const aptZones = [];
+export function addAptZone(z) { aptZones.push(z); refreshTerrain(z); }
+export function removeAptZone(z) { const i = aptZones.indexOf(z); if (i >= 0) aptZones.splice(i, 1); }
+function zoneTouches(t) { for (const z of aptZones) if (!(t.n < z.s || t.s > z.n || t.e < z.w || t.w > z.e)) return true; return false; }
 function flatten(lat, lon, h, list) {
-  let surf = null;
+  let surf = null, paved = false;
   for (const rw of list) {
     if (rw.e1 == null) continue;
     const p = rwLocal(rw, lat, lon);
@@ -170,12 +176,18 @@ function flatten(lat, lon, h, list) {
       if (p.along >= -5 && p.along <= rw.len + 5 && Math.abs(p.across) <= rw.w / 2 + 2) surf = rw;
     }
   }
-  return { h, surf };
+  // airport levelling applies on runways too, so a taxi route crossing a runway has no step at its edge
+  for (const z of aptZones) {
+    if (lat < z.s || lat > z.n || lon < z.w || lon > z.e) continue;
+    const w = z.weight(lat, lon);
+    if (w > 0) { h += (z.h - h) * w; if (w >= 1) paved = true; }
+  }
+  return { h, surf, paved };
 }
 export function groundInfo(lat, lon) {
   const raw = rawElev(lat, lon);
   const f = flatten(lat, lon, Math.max(raw, SEA), runwaysNear(lat, lon));
-  return { h: f.h, rw: f.surf, water: !f.surf && raw < 0.5 && f.h <= SEA + 0.5, raw };
+  return { h: f.h, rw: f.surf, paved: f.paved, water: !f.surf && !f.paved && raw < 0.5 && f.h <= SEA + 0.5, raw };
 }
 export function heightAt(lat, lon) { return flatten(lat, lon, Math.max(rawElev(lat, lon), SEA), runwaysNear(lat, lon)).h; }
 export function heightLocal(x, z) { const g = toGeo(x, z); return heightAt(g.lat, g.lon); }
@@ -274,11 +286,33 @@ async function loadTile(t) {
   buildTileMesh(t);
   t.st = 2;
 }
+// grid heights of a tile: elevation, levelled under runways and airport ground
+function tileHeights(t, hs, aw) {
+  const n1 = SEG + 1, ez = t.ez, sc = 2 ** (t.z - ez), ex = t.x >> (t.z - ez), ey = t.y >> (t.z - ez);
+  const lev = t.rl.length || (t.z >= 11 && zoneTouches(t));
+  let hmin = 1e9, hmax = -1e9;
+  for (let j = 0; j <= SEG; j++) for (let i = 0; i <= SEG; i++) {
+    const k = j * n1 + i;
+    let raw = 0;
+    if (t.edata) { const fx = (t.x + i / SEG) / sc - ex, fy = (t.y + j / SEG) / sc - ey; raw = sampleTile(t.edata, fx, fy); }
+    let h = Math.max(raw, SEA);
+    if (lev) h = flatten(t.lats[j], t.lons[i], h, t.rl).h;
+    hs[k] = h; if (aw) aw[k] = raw < -8 ? 1 : raw < -1 ? 0.5 : 0;
+    hmin = Math.min(hmin, h); hmax = Math.max(hmax, h);
+  }
+  t.hs = hs; t.hmin = hmin; t.hmax = hmax;
+}
+// re-level the loaded tiles a new airport zone covers
+function refreshTerrain(z) {
+  for (const t of tiles.values()) {
+    if (t.st !== 2 || !t.mesh || t.z < 11 || t.n < z.s || t.s > z.n || t.e < z.w || t.w > z.e) continue;
+    tileHeights(t, t.hs, null); placeTile(t, true);
+  }
+}
 function buildTileMesh(t) {
   const n1 = SEG + 1, cnt = n1 * n1 + 4 * n1;
   const pos = new Float32Array(cnt * 3), uv = new Float32Array(cnt * 2), aw = new Float32Array(cnt);
   const lats = [], lons = [], hs = new Float32Array(n1 * n1);
-  const ez = t.ez, sc = 2 ** (t.z - ez), ex = t.x >> (t.z - ez), ey = t.y >> (t.z - ez);
   const isc = 2 ** (t.z - t.iz), ix = t.x >> (t.z - t.iz), iy = t.y >> (t.z - t.iz);
   for (let j = 0; j <= SEG; j++) lats.push(ty2lat(t.y + j / SEG, t.z));
   for (let i = 0; i <= SEG; i++) lons.push(tx2lon(t.x + i / SEG, t.z));
@@ -294,18 +328,9 @@ function buildTileMesh(t) {
         rl.push(rw);
       }
   }
-  let hmin = 1e9, hmax = -1e9;
-  for (let j = 0; j <= SEG; j++) for (let i = 0; i <= SEG; i++) {
-    const k = j * n1 + i;
-    let raw = 0;
-    if (t.edata) { const fx = (t.x + i / SEG) / sc - ex, fy = (t.y + j / SEG) / sc - ey; raw = sampleTile(t.edata, fx, fy); }
-    let h = Math.max(raw, SEA);
-    if (rl.length) h = flatten(lats[j], lons[i], h, rl).h;
-    hs[k] = h; aw[k] = raw < -8 ? 1 : raw < -1 ? 0.5 : 0;
-    hmin = Math.min(hmin, h); hmax = Math.max(hmax, h);
-    uv[k * 2] = (t.x + i / SEG) / isc - ix; uv[k * 2 + 1] = 1 - ((t.y + j / SEG) / isc - iy);
-  }
-  t.hs = hs; t.lats = lats; t.lons = lons; t.hmin = hmin; t.hmax = hmax;
+  t.lats = lats; t.lons = lons; t.rl = rl;
+  tileHeights(t, hs, aw);
+  for (let j = 0; j <= SEG; j++) for (let i = 0; i <= SEG; i++) { const k = j * n1 + i; uv[k * 2] = (t.x + i / SEG) / isc - ix; uv[k * 2 + 1] = 1 - ((t.y + j / SEG) / isc - iy); }
   // skirts
   const skirt = Math.max(15, t.size * 0.015);
   const edges = [[0, 1, 0], [1, 0, SEG], [0, 1, SEG], [1, 0, 0]]; // [di, dj, fixed]

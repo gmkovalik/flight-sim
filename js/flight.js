@@ -272,7 +272,7 @@ export class Plane {
       fw.applyQuaternion(this.q); fw.y = 0; if (fw.lengthSq() < 1e-6) continue; fw.normalize();
       const side = new THREE.Vector3(fw.z, 0, -fw.x);
       const vF = pv.dot(fw), vS = pv.dot(side);
-      const mu = gi.rw ? (gi.rw.grass ? 0.05 : 0.015) : gi.water ? 0.5 : 0.07;
+      const mu = gi.rw ? (gi.rw.grass ? 0.05 : 0.015) : gi.paved ? 0.015 : gi.water ? 0.5 : 0.07;
       const br = c.brake ? Math.max(this.brake, this.parking ? 1 : 0) * 0.65 : 0;
       const share = m / nc;
       const Ff = -Math.sign(vF) * Math.min(Math.abs(vF) * share / dt * 0.4, (mu + br) * Fn);

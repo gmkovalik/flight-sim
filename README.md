@@ -53,6 +53,37 @@ A-10, B-52) or a KC-130J drogue tanker (F/A-18). Cars get directions to the near
 OpenStreetMap. The Humvee and the tank get HEMTT supply trucks. Warships refuel at sea from a fleet oiler. The
 yacht uses a fuel dock near the shore. The submarine is nuclear powered and never refuels.
 
+**Airports and airline flights:** choose *Airline flight*, a destination, a load factor and a flight number, and
+start *At a gate, engines off*. Real terminals, stands and taxiways come from OpenStreetMap. Passengers board over
+the jet bridge (9 opens the doors; . speeds boarding up ×10 / ×60). Then push back (7), ask for a taxi route (6) and
+follow the green centreline lights to the red stop bar at the hold line. Taxi assist (8) holds the speed, or drives
+the route for you. After landing, ask for a route to a stand (6), stop on the docking display's STOP mark, set the
+parking brake and open the doors. The result screen scores the landing, the passengers and the timing.
+
+| Key | Action |
+|---|---|
+| 6 | Taxi route from ground control |
+| 7 | Pushback (A/D swing the tail) |
+| 8 | Taxi assist: speed hold → auto-taxi → off |
+| 9 | Doors and jet bridge |
+| 0 | Operations panel |
+| Shift+P | Autopilot NAV (flight plan, then the approach) |
+| . | Boarding time ×10 / ×60, or time ×2 / ×4 in cruise with the autopilot on |
+
+**Mission designer:** *My missions* lets you build your own: aircraft, departure airport and start (gate, runway,
+final, in the air), destination, passengers and cargo, waypoints, the end condition (park at a gate, land, reach
+the runway), time of day, weather, wind, a time limit and a callsign. Missions are saved in the browser and can be
+exported and imported as JSON. A few ready-made ones are included (SFO–LAX shuttle, taxi practice, island hopper,
+transatlantic, pattern work).
+
+**Air traffic control:** ` or ' opens the radio menu (or click RADIO in the ATC box at the top right), and 1–9
+choose a call: IFR clearance, pushback, taxi, ready for departure, higher / lower, direct, descent, landing, going
+around, mayday. Controllers hand you from Clearance to Ground, Tower, Departure, Center, Approach, Tower and
+Ground, with voices, frequencies and squawk codes. They assign altitudes and headings, vector you onto the ILS and
+call nearby traffic. *Set AP* copies the assignment to the autopilot. Altitude and heading deviations, speeding below
+10,000 ft and taking off or landing without a clearance appear in the flight result. Light aircraft without a
+destination fly VFR: the tower clears you off, then "call when you want to land".
+
 The full list is in the sim's Help screen.
 
 ## Running it locally

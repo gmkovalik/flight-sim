@@ -392,6 +392,25 @@ async function fetchOSM(t) {
   if (cache) cache.put(key, new Response(txt, { headers: { 'Content-Type': 'application/json' } })).catch(() => {});
   return js;
 }
+// One Overpass query with mirror failover and a response cache (used for airport layouts).
+export async function overpassQuery(q, key, timeout = 30000, deadline = Date.now() + 60000) {
+  const ck = 'https://osm-cache.local/q1?' + encodeURIComponent(key);
+  let cache = null;
+  try { cache = await caches.open('fs-osm'); const hit = await cache.match(ck); if (hit) return hit.json(); } catch (e) { cache = null; }
+  let err = new Error('overpass unavailable');
+  for (let i = 0; i < OVERPASS.length && Date.now() < deadline; i++) {
+    const ac = new AbortController(), to = setTimeout(() => ac.abort(), Math.min(timeout, Math.max(1000, deadline - Date.now())));
+    try {
+      const r = await fetch(OVERPASS[(osmFail + i) % OVERPASS.length], { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ac.signal });
+      if (!r.ok) throw new Error('overpass ' + r.status);
+      const txt = await r.text(), js = JSON.parse(txt);
+      if (!js || !Array.isArray(js.elements) || (js.remark && /runtime error|timed out/i.test(js.remark))) throw new Error('overpass bad reply');
+      if (cache) cache.put(ck, new Response(txt, { headers: { 'Content-Type': 'application/json' } })).catch(() => {});
+      return js;
+    } catch (e) { err = e; } finally { clearTimeout(to); }
+  }
+  throw err;
+}
 async function loadBTile(t) {
   t.st = 1; osmActive++;
   try {

@@ -57,6 +57,12 @@ button,select,input{font:inherit;color:inherit}
 .quiet:hover{color:var(--text);text-decoration:underline}
 
 /* fields */
+textarea{background:var(--surface);border:1px solid var(--hair);border-radius:3px;padding:6px 10px;font:14px/1.4 var(--mono);color:var(--text);width:100%;resize:vertical}
+#endText{white-space:pre-line}
+.md .row label{min-width:120px}
+.md input[type=text],.md input[type=number],.md select{flex:1}
+.md .btns{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.md .btns .btn{min-height:30px;padding:0 12px}
 select,input[type=text],input[type=number]{background:var(--surface);border:1px solid var(--hair);border-radius:3px;padding:6px 10px;min-height:36px;font-size:15px;color:var(--text)}
 select:hover,input[type=text]:hover{border-color:var(--hairLit)}
 select option{background:var(--surface)}
@@ -170,6 +176,7 @@ kbd{display:inline-block;min-width:26px;height:24px;line-height:22px;text-align:
     <div class="val"><button class="pm" data-ap="hdg-" aria-label="Heading down"><svg><use href="#i-minus"/></svg></button><b id="apHdg">000</b><button class="pm" data-ap="hdg+" aria-label="Heading up"><svg><use href="#i-plus"/></svg></button></div></div>
   <div class="col"><button class="mode" data-ap="sync" title="Take the aircraft's current heading, altitude and speed">ALT</button>
     <div class="val"><button class="pm" data-ap="alt-" aria-label="Altitude down"><svg><use href="#i-minus"/></svg></button><b id="apAlt">0</b><button class="pm" data-ap="alt+" aria-label="Altitude up"><svg><use href="#i-plus"/></svg></button></div></div>
+  <div class="col"><button class="mode" data-ap="nav" id="apNav" title="Follow the flight plan (Shift+P)">NAV</button><span class="st" id="apNavSt">—</span></div>
   <div class="col"><button class="mode" data-ap="at" id="apAT">A/T</button>
     <div class="val"><button class="pm" data-ap="spd-" aria-label="Speed down"><svg><use href="#i-minus"/></svg></button><b id="apSpd">0</b><button class="pm" data-ap="spd+" aria-label="Speed up"><svg><use href="#i-plus"/></svg></button></div></div>
 </div></div>
@@ -212,6 +219,7 @@ kbd{display:inline-block;min-width:26px;height:24px;line-height:22px;text-align:
       <fieldset class="box"><legend id="aptName">—</legend>
         <div class="row"><label for="rwySel">Runway</label><select id="rwySel" style="flex:1"></select></div>
         <div class="row"><label for="startSel">Start position</label><select id="startSel" style="flex:1">
+          <option value="gate">At a gate, engines off (passengers board)</option>
           <option value="runway">On the runway, ready for takeoff</option>
           <option value="final">On final, 6 nm out</option>
           <option value="pattern">Pattern altitude, 3 nm out, level</option>
@@ -235,6 +243,8 @@ kbd{display:inline-block;min-width:26px;height:24px;line-height:22px;text-align:
     <div class="grid2">
       <fieldset class="box"><legend>Mission type</legend>
         <div class="row"><label><input type="radio" name="mission" value="free" checked>Free mode: fly, drive or sail anywhere</label></div>
+        <div class="row"><label><input type="radio" name="mission" value="airline">Airline flight: passengers, gate to gate</label></div>
+        <div class="row"><label><input type="radio" name="mission" value="custom">My missions: designed below</label></div>
         <div class="row"><label><input type="radio" name="mission" value="battle">Battle: a fight matched to your vehicle or aircraft</label></div>
         <div class="row"><label><input type="radio" name="mission" value="dogfight">Air combat, bandits inbound</label></div>
         <div class="row"><label><input type="radio" name="mission" value="strike">Ground strike, armour column and SAM site</label></div>
@@ -247,6 +257,34 @@ kbd{display:inline-block;min-width:26px;height:24px;line-height:22px;text-align:
         <div class="row"><label for="enemyType">Bandit aircraft</label><select id="enemyType"></select></div>
         <div class="row"><label><input type="checkbox" id="invuln">Invulnerable player</label></div>
         <div class="row"><label><input type="checkbox" id="infAmmo">Unlimited ammunition</label></div>
+      </fieldset>
+    </div>
+    <div class="grid2">
+      <fieldset class="box" id="airlineBox"><legend>Airline flight</legend>
+        <div class="row"><label for="destIcao">Destination</label><input type="text" id="destIcao" maxlength="8" placeholder="ICAO code, e.g. KLAX" style="flex:1"></div>
+        <div class="row"><label for="loadPct">Passenger load</label><input type="range" id="loadPct" min="0" max="100" step="5" value="85"><span id="loadPctV">85%</span></div>
+        <div class="row"><label for="flightNo">Callsign</label><input type="text" id="flightNo" maxlength="24" placeholder="Skyline 214" style="flex:1"></div>
+        <p class="small" id="airlineInfo"></p>
+        <p class="desc">Start at a gate (Location tab) for the whole trip: boarding, doors, jet bridge, pushback, taxi with ground control, takeoff clearance, the flight with the autopilot following the plan (NAV), landing, taxi in to a stand with docking guidance, and deboarding. Fuel is planned for the trip automatically.</p>
+      </fieldset>
+      <fieldset class="box md" id="mdBox"><legend>Mission designer</legend>
+        <div class="row"><select id="mdSel" aria-label="Missions" style="flex:1"></select></div>
+        <div class="btns"><button class="btn" id="mdNew">New</button><button class="btn" id="mdDup">Duplicate</button><button class="btn" id="mdDel">Delete</button><button class="btn" id="mdExport">Export</button><button class="btn" id="mdImport">Import</button><input type="file" id="mdFile" accept=".json,application/json" hidden></div>
+        <div class="row"><label for="mdName">Name</label><input type="text" id="mdName" maxlength="60"></div>
+        <div class="row"><label for="mdBrief">Briefing</label><textarea id="mdBrief" rows="2"></textarea></div>
+        <div class="row"><label for="mdAc">Aircraft</label><select id="mdAc"></select></div>
+        <div class="row"><label for="mdDep">Departure</label><input type="text" id="mdDep" maxlength="8" placeholder="ICAO"><select id="mdStart"><option value="gate">At a gate</option><option value="runway">On the runway</option><option value="final">On final</option><option value="pattern">In the pattern</option><option value="cruise">At cruise</option></select></div>
+        <div class="row"><label for="mdDest">Destination</label><input type="text" id="mdDest" maxlength="8" placeholder="ICAO, or empty"></div>
+        <div class="row"><label for="mdPax">Passengers</label><input type="number" id="mdPax" min="0" max="600" step="1"><label for="mdCargo" style="min-width:0">Cargo kg</label><input type="number" id="mdCargo" min="0" max="90000" step="100"></div>
+        <div class="row"><label for="mdWps">Waypoints</label><textarea id="mdWps" rows="3" placeholder="one per line: ICAO or lat,lon, then altitude in ft&#10;KSBA 12000&#10;35.2,-120.6 9000"></textarea></div>
+        <div class="row"><label for="mdEnd">Ends when</label><select id="mdEnd"><option value="park">Parked at the gate</option><option value="land">Landed</option><option value="runway">Cleared at the runway (taxi only)</option></select></div>
+        <div class="row"><label for="mdTod">Time of day</label><input type="number" id="mdTod" min="0" max="24" step="0.5"><label for="mdVis" style="min-width:0">Visibility km</label><input type="number" id="mdVis" min="2" max="150"></div>
+        <div class="row"><label for="mdWindDir">Wind from °</label><input type="number" id="mdWindDir" min="0" max="355" step="5"><label for="mdWindSpd" style="min-width:0">kt</label><input type="number" id="mdWindSpd" min="0" max="50"></div>
+        <div class="row"><label for="mdClouds">Clouds</label><select id="mdClouds"><option value="0">Clear</option><option value="1">Few</option><option value="2">Scattered</option><option value="3">Broken</option><option value="4">Overcast</option></select></div>
+        <div class="row"><label for="mdTime">Time limit min</label><input type="number" id="mdTime" min="0" max="1440" placeholder="0 = none"><label for="mdFpm" style="min-width:0">Max ft/min</label><input type="number" id="mdFpm" min="0" max="2000" step="50" placeholder="0 = any"></div>
+        <div class="row"><label for="mdCall">Callsign</label><input type="text" id="mdCall" maxlength="24"></div>
+        <p class="small" id="mdInfo"></p>
+        <p class="desc">Changes save as you type. Choose "My missions" above and press Fly to play the selected one: it sets the aircraft, airport, start and weather.</p>
       </fieldset>
     </div>
   </div>

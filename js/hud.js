@@ -16,7 +16,7 @@ export class Hud {
     this.hc = hud; this.h = hud.getContext('2d');
     this.pc = panel; this.p = panel.getContext('2d');
     this.mc = map; this.m = map.getContext('2d');
-    this.mapRange = 20; this.ranges = [5, 10, 20, 40, 80, 160];
+    this.mapRange = 20; this.ranges = [1, 2, 5, 10, 20, 40, 80, 160];
     map.addEventListener('click', () => { const i = this.ranges.indexOf(this.mapRange); this.mapRange = this.ranges[(i + 1) % this.ranges.length]; });
     this.dpr = 1;
   }
@@ -48,6 +48,8 @@ export class Hud {
     if (s.hudOn) this.dataStrip(c, s, U, Wd, Hd);
     this.warnings(c, s, Wd, Hd);
     if (s.combatOn) this.targets(c, s, Wd, Hd);
+    if (s.ops) this.opsPanel(c, s.ops, Wd, Hd);
+    if (s.seaWarp > 1) { c.save(); c.font = BC(20, 700); c.textAlign = 'center'; c.fillStyle = YEL; c.fillText('TIME ×' + s.seaWarp, Wd / 2, 64); c.restore(); }
     // panel
     this.pc.style.display = showPanel ? 'block' : 'none';
     if (showPanel) this.drawPanel(s, U);
@@ -187,6 +189,62 @@ export class Hud {
     const dir = s.camera.getWorldDirection(new THREE.Vector3()), brg = ((Math.atan2(dir.x, -dir.z) / D2R) + 360) % 360, rel = ((brg - pl.heading) + 360) % 360;
     c.fillStyle = '#e8ecf2'; c.font = F(14, 600); c.textAlign = 'center'; c.fillText('BRG ' + pad(brg, 3) + '°   REL ' + pad(rel, 3) + '°', cx, cy + r - 26);
     if (!s.scopeUp) { c.fillStyle = 'rgba(0,25,35,0.7)'; c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.fill(); c.fillStyle = AMBER; c.font = BC(22, 700); c.fillText('PERISCOPE UNDER WATER — P for periscope depth', cx, cy - 20); }
+    c.restore();
+  }
+  // airline and ground operations: objective, passengers, doors, flight plan, and taxi guidance
+  opsPanel(c, o, Wd, Hd) {
+    const w = Math.min(380, Wd - 32), x = 16, lh = 19;
+    let h = 14 + (o.title ? 22 : 0) + o.lines.reduce((s, l) => s + lh + (l[2] != null ? 8 : 0), 0) + (o.hint ? 22 : 0);
+    const T = o.taxi; if (T) h += 74 + (T.hold || T.cleared ? 26 : 0) + (T.dock ? 58 : 0) + (T.offRoute ? 20 : 0);
+    let y = 16;
+    c.save(); c.fillStyle = BOX; c.fillRect(x, y, w, h); c.fillStyle = '#5dff7a'; c.fillRect(x, y, 3, h);
+    y += 8; c.textAlign = 'left';
+    if (o.title) { c.fillStyle = WHITE; c.font = B(15, 700); c.fillText(o.title, x + 14, y + 15); y += 22; }
+    const fit = (t, mw) => { if (c.measureText(t).width <= mw) return t; while (t.length > 4 && c.measureText(t + '…').width > mw) t = t.slice(0, -1); return t + '…'; };
+    for (const [t, col, prog] of o.lines) {
+      c.font = F(12.5, 500); c.fillStyle = col || WHITE; c.fillText(fit(t, w - 28), x + 14, y + 14); y += lh;
+      if (prog != null) { c.fillStyle = 'rgba(255,255,255,0.1)'; c.fillRect(x + 14, y, w - 28, 4); c.fillStyle = OK; c.fillRect(x + 14, y, (w - 28) * clampN(prog, 0, 1), 4); y += 8; }
+    }
+    if (T) {
+      y += 4; c.fillStyle = HAIR; c.fillRect(x + 10, y, w - 20, 1); y += 6;
+      // ground speed, big
+      c.fillStyle = T.gs > 30 ? AMBER : WHITE; c.font = BC(30, 700); c.fillText(Math.round(T.gs), x + 14, y + 30);
+      c.fillStyle = DIM; c.font = B(11, 600); c.fillText('KT GS', x + 14, y + 44);
+      c.font = B(12, 600); c.fillStyle = T.push ? YEL : T.assist ? OK : DIM;
+      c.fillText(T.push ? 'PUSHBACK' : T.assist === 2 ? 'AUTO-TAXI ' + Math.round(T.assistV) + ' KT' : T.assist === 1 ? 'SPEED HOLD ' + Math.round(T.assistV) + ' KT' : 'MANUAL', x + 14, y + 60);
+      // route and the next turn
+      const rx = x + 92;
+      if (T.to) {
+        c.fillStyle = '#5dff7a'; c.font = B(14, 700); c.fillText(fit(T.to + (T.via ? ' via ' + T.via : ''), w - 106), rx, y + 16);
+        c.fillStyle = WHITE; c.font = F(12); c.fillText(T.remain > 999 ? (T.remain / 1000).toFixed(1) + ' km to go' : Math.round(T.remain) + ' m to go', rx, y + 34);
+        if (T.next) {
+          const ax = rx + 14, ay = y + 52, a = clampN(T.next.ang, -2.4, 2.4);
+          c.save(); c.translate(ax, ay); c.strokeStyle = YEL; c.lineWidth = 3; c.lineCap = 'round';
+          c.beginPath(); c.moveTo(0, 10); c.lineTo(0, 0); const ex = Math.sin(a) * 11, ey = -Math.cos(a) * 11; c.lineTo(ex, ey); c.stroke();
+          const hx = Math.sin(a), hy = -Math.cos(a); c.fillStyle = YEL; c.beginPath(); c.moveTo(ex + hx * 6, ey + hy * 6); c.lineTo(ex - hy * 5, ey + hx * 5); c.lineTo(ex + hy * 5, ey - hx * 5); c.fill(); c.restore();
+          c.fillStyle = YEL; c.font = F(12, 600); c.fillText(`${T.next.ang > 0 ? 'Right' : 'Left'} in ${Math.round(T.next.d)} m${T.next.name ? ' onto ' + T.next.name : ''}`, rx + 34, y + 57);
+        } else { c.fillStyle = DIM; c.font = F(12); c.fillText('Straight ahead', rx, y + 57); }
+      } else { c.fillStyle = DIM; c.font = F(12); c.fillText('No taxi route · press 6', rx, y + 24); }
+      y += 70;
+      if (T.offRoute) { c.fillStyle = AMBER; c.font = F(12, 600); c.fillText(`Off the route by ${T.offRoute} m`, x + 14, y + 12); y += 20; }
+      if (T.hold) {
+        c.fillStyle = T.hold.d < 60 ? RED : 'rgba(255,122,92,0.6)'; c.fillRect(x + 14, y, w - 28, 22);
+        c.fillStyle = WHITE; c.font = B(13, 700); c.fillText(`HOLD SHORT RWY ${T.hold.rwy} · ${Math.max(0, Math.round(T.hold.d))} m${T.hold.d < 45 ? ' · stop for clearance' : ''}`, x + 22, y + 16); y += 26;
+      } else if (T.cleared) {
+        c.fillStyle = 'rgba(112,214,138,0.85)'; c.fillRect(x + 14, y, w - 28, 22);
+        c.fillStyle = '#0b1a10'; c.font = B(13, 700); c.fillText(`CLEARED FOR TAKEOFF RWY ${T.cleared}`, x + 22, y + 16); y += 26;
+      }
+      if (T.dock) {   // docking guidance: lateral bar and distance to the stop mark
+        const D = T.dock, cx = x + w / 2, bw = w - 60;
+        c.fillStyle = 'rgba(255,255,255,0.08)'; c.fillRect(cx - bw / 2, y + 4, bw, 14);
+        c.fillStyle = YEL; c.fillRect(cx - 1, y + 1, 2, 20);
+        const off = clampN(D.lat / 6, -1, 1) * bw / 2; c.fillStyle = Math.abs(D.lat) < 1 ? OK : AMBER; c.beginPath(); c.arc(cx + off, y + 11, 6, 0, Math.PI * 2); c.fill();
+        const msg = D.along < -0.8 ? 'TOO FAR' : D.along < 0.5 ? 'STOP' : D.along < 15 ? D.along.toFixed(1) + ' m' : Math.round(D.along) + ' m';
+        c.fillStyle = D.along < 0.5 ? RED : WHITE; c.font = BC(22, 700); c.textAlign = 'center'; c.fillText(msg + (Math.abs(D.lat) >= 1 ? (D.lat > 0 ? '  ◀ steer left' : '  steer right ▶') : ''), cx, y + 46); c.textAlign = 'left';
+        y += 58;
+      }
+    }
+    if (o.hint) { c.fillStyle = DIM; c.font = B(12, 600); c.fillText(fit(o.hint, w - 28), x + 14, y + 16); }
     c.restore();
   }
   serviceBox(c, sv, Wd, Hd) {
@@ -416,8 +474,9 @@ export class Hud {
   warnings(c, s, Wd, Hd) {
     const pl = s.plane, t = performance.now() / 1000, blink = Math.floor(t * 3) % 2 === 0;
     const w = [];
-    if (pl.stall > 0.05 || (pl.alpha > pl.alphaS * 0.92 && !pl.onGround && pl.ias > 10)) w.push(['STALL', RED]);
+    if (!pl.wow && pl.stall > 0.05 || (pl.alpha > pl.alphaS * 0.92 && !pl.onGround && pl.ias > 10)) w.push(['STALL', RED]);
     if (s.pullUp) w.push(['PULL UP', RED]);
+    if (s.ta) w.push(['TRAFFIC', AMBER]);
     if (pl.overspeed) w.push(['OVERSPEED', RED]);
     if (pl.overG > 0) w.push(['OVER-G', AMBER]);
     if (s.combat && s.combat.mws > 0) w.push(['MISSILE', RED]);
@@ -733,6 +792,14 @@ export class Hud {
       c.strokeStyle = rw.grass ? '#8fbf6f' : '#e8e6dc'; c.lineWidth = Math.max(1.5, rw.w * scale);
       c.beginPath(); c.moveTo(m1[0], m1[1]); c.lineTo(m2[0], m2[1]); c.stroke();
     }
+    // taxiways, the taxi route and the flight plan
+    for (const P of s.mapPaths || []) {
+      c.strokeStyle = c.fillStyle = P.col; c.lineWidth = P.w || 1.5; c.lineCap = 'round'; c.lineJoin = 'round';
+      if (P.segs) { c.beginPath(); for (const [a, b] of P.segs) { const m1 = toMap(a[0], a[1]), m2 = toMap(b[0], b[1]); c.moveTo(m1[0], m1[1]); c.lineTo(m2[0], m2[1]); } c.stroke(); }
+      else if (P.pts) { c.beginPath(); P.pts.slice(Math.max(0, P.from || 0)).forEach((p, i) => { const m = toMap(p[0], p[1]); if (i) c.lineTo(m[0], m[1]); else c.moveTo(m[0], m[1]); }); c.stroke(); }
+      else if (P.dot) { const m = toMap(P.dot[0], P.dot[1]); c.beginPath(); c.arc(m[0], m[1], 4, 0, Math.PI * 2); c.fill(); if (P.label) { c.font = F(10, 600); c.textAlign = 'left'; c.fillText(P.label, m[0] + 6, m[1] + 3); } }
+    }
+    c.lineCap = 'butt';
     if (this.mapRange <= 80) for (const ap of new Set([...seen].map(r => r.apt))) {
       const a = W.airports.get(ap); if (!a || a.rws.reduce((m, r) => Math.max(m, r.len), 0) < (this.mapRange > 20 ? 1800 : 900)) continue;
       const p = W.toLocal(a.lat, a.lon), m = toMap(p.x, p.z);

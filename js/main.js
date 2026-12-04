@@ -10,6 +10,8 @@ import { VEHICLES, VEHICLE_MAP, Vehicle, Service, setupBattle, updateOrdnance, s
 import { Hud } from './hud.js';
 import { Underwater } from './underwater.js';
 import { Sound } from './audio.js';
+import { Ops, seatsOf, parseWaypoint } from './ops.js';
+import { Atc } from './atc.js';
 
 const D2R = Math.PI / 180, KT = 0.514444, FT = 0.3048;
 const $ = id => document.getElementById(id);
@@ -18,7 +20,9 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 
 // ---------------- settings & choices ----------------
 const DEF = { scheme: 'simple', invert: false, mouseYoke: false, sens: 1, gamepad: true, crashes: true, fuelUse: true, torque: true, voice: true, units: 'imperial', lod: 1.7, maxZ: '17', imagery: 'esri', buildings: true, cars: 2, ships: 14, air: 6, fov: 65, scale: 1, panel: true, cockpit3d: true, trees: true, hudAlways: false, vol: 0.7 };
-const DEFC = { ac: 'c172', apt: 'KSFO', rwy: '', start: 'runway', tod: 13, windDir: 270, windSpd: 8, turb: '1', clouds: '2', cloudBase: 4500, vis: 80, mission: 'free', bandits: 2, difficulty: '1', enemyType: 'su27', invuln: false, infAmmo: false, fuelPct: 60, payPct: 60 };
+const DEFC = { ac: 'c172', apt: 'KSFO', rwy: '', start: 'runway', tod: 13, windDir: 270, windSpd: 8, turb: '1', clouds: '2', cloudBase: 4500, vis: 80, mission: 'free', bandits: 2, difficulty: '1', enemyType: 'su27', invuln: false, infAmmo: false, fuelPct: 60, payPct: 60, dest: 'KLAX', loadPct: 85, flightNo: '', missionId: 'b-sfo-lax' };
+const COMBAT = new Set(['battle', 'dogfight', 'strike', 'naval']);
+const isCombat = () => COMBAT.has(C.mission);
 const store = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || '{}') }; } catch (e) { return { ...d }; } };
 const S = store('fs.settings', DEF), C = store('fs.choice', DEFC);
 // one-time migration: the Cessna 172 is the default aircraft
@@ -46,6 +50,11 @@ const fx = {
 };
 const combat = new Combat(scene, fx);
 const service = new Service(scene, combat, (t, d) => toast(t, d), AIRCRAFT);
+const ops = new Ops(scene, { toast: (t, d) => toast(t, d), say: (t, k) => S.voice && snd.say(t, k, 0) });
+const atc = new Atc(ops, { toast: (t, d) => toast(t, d), say: (t, k) => S.voice && snd.say(t, k, 2), voice: () => S.voice });
+ops.fx.radio = (k, t) => atc.fromOps(k, t);
+ops.fx.atHold = r => atc.atHold(r);
+let simRate = 1;   // time compression in cruise (autopilot on)
 const ALL = [...AIRCRAFT, ...VEHICLES];
 const specOf = id => ALL.find(a => a.id === id) || AIRCRAFT[0];
 // blob shadow
@@ -227,7 +236,113 @@ for (const id of ['turb', 'clouds', 'difficulty', 'enemyType']) {
 }
 $('startSel').value = C.start;
 for (const id of ['invuln', 'infAmmo']) { $(id).checked = C[id]; $(id).addEventListener('change', () => { C[id] = $(id).checked; save(); }); }
-document.querySelectorAll('input[name=mission]').forEach(r => { r.checked = r.value === C.mission; r.addEventListener('change', () => { C.mission = r.value; save(); updateSummary(); }); });
+document.querySelectorAll('input[name=mission]').forEach(r => { r.checked = r.value === C.mission; r.addEventListener('change', () => { C.mission = r.value; if (r.value === 'custom') { const m = curMission(); if (m) applyMission(m, true); } else if (r.value === 'airline' && C.start !== 'gate') { C.start = 'gate'; $('startSel').value = 'gate'; } save(); updateSummary(); }); });
+
+// ---------------- airline flight and the mission designer ----------------
+bindRange('loadPct', 'loadPct', v => v + '%', () => airlineInfo());
+$('destIcao').value = C.dest; $('flightNo').value = C.flightNo;
+$('destIcao').addEventListener('input', () => { C.dest = $('destIcao').value.trim().toUpperCase(); save(); airlineInfo(); updateSummary(); });
+$('flightNo').addEventListener('input', () => { C.flightNo = $('flightNo').value.trim(); save(); });
+function routeInfo(dep, dest, wps, spec) {
+  const pts = [W.airports.get(dep), ...wps, dest ? W.airports.get(dest) : null].filter(Boolean);
+  let km = 0; for (let i = 1; i < pts.length; i++) km += W.distGeo(pts[i - 1], pts[i]) / 1000;
+  const h = km / (spec.perf.cruise * 1.852 * 0.85);
+  return { km, h, txt: km ? `${Math.round(km / 1.852).toLocaleString()} nm · about ${Math.floor(h)}:${String(Math.round(h % 1 * 60)).padStart(2, '0')} in the air at ${spec.perf.cruise} kt` : '' };
+}
+function airlineInfo() {
+  const a = specOf(C.ac), seats = a.cls ? 0 : seatsOf(a), el = $('airlineInfo'); if (!el) return;
+  const bad = C.dest && W.airports.size && !W.airports.has(C.dest);
+  el.textContent = a.cls || !seats ? `The ${a.name} carries no passengers; choose an airliner or a civil aircraft.` : bad ? `Unknown airport ${C.dest}` :
+    `${Math.round(seats * C.loadPct / 100)} of ${seats} seats · ${C.apt} → ${C.dest || '(no destination: a local flight)'}${C.dest ? ' · ' + routeInfo(C.apt, C.dest, [], a).txt : ''}`;
+  el.style.color = bad ? 'var(--bad)' : '';
+}
+const BUILTIN = [
+  { id: 'b-sfo-lax', name: 'Bay Area shuttle', brief: 'A full A320 trip: board at a San Francisco gate, push back, taxi, fly down the coast and park at Los Angeles.', ac: 'a320', dep: 'KSFO', start: 'gate', dest: 'KLAX', pax: 156, cargo: 1500, waypoints: [], tod: 9, windDir: 290, windSpd: 12, clouds: '1', vis: 80, timeLimit: 0, maxFpm: 600, endAt: 'park', callsign: 'Skyline 214' },
+  { id: 'b-sfo-taxi', name: 'Taxi practice at SFO', brief: 'Close the doors, push back, follow the green lights to the departure runway and stop at the hold line for your clearance.', ac: 'b738', dep: 'KSFO', start: 'gate', dest: '', pax: 0, cargo: 0, waypoints: [], tod: 14, windDir: 280, windSpd: 14, clouds: '2', vis: 60, timeLimit: 20, maxFpm: 0, endAt: 'runway', callsign: 'Skyline 52' },
+  { id: 'b-hnl-ogg', name: 'Island hopper', brief: 'A King Air from Honolulu to Kahului on Maui with ten passengers, passing Molokai.', ac: 'kingair', dep: 'PHNL', start: 'gate', dest: 'PHOG', pax: 10, cargo: 200, waypoints: ['PHMK 8000'], tod: 16, windDir: 60, windSpd: 15, clouds: '2', vis: 90, timeLimit: 0, maxFpm: 500, endAt: 'park', callsign: 'Island 7' },
+  { id: 'b-lhr-jfk', name: 'Transatlantic', brief: 'A 777-300ER from London Heathrow to New York JFK. Use the autopilot with NAV and time compression (.) in cruise.', ac: 'b77w', dep: 'EGLL', start: 'gate', dest: 'KJFK', pax: 340, cargo: 12000, waypoints: [], tod: 11, windDir: 250, windSpd: 10, clouds: '3', vis: 50, timeLimit: 0, maxFpm: 600, endAt: 'park', callsign: 'Skyline 1' },
+  { id: 'b-haf-pattern', name: 'Pattern work', brief: 'Take off from Half Moon Bay in the Skyhawk, fly a circuit and land back on the runway gently.', ac: 'c172', dep: 'KHAF', start: 'runway', dest: 'KHAF', pax: 0, cargo: 0, waypoints: [], tod: 10, windDir: 300, windSpd: 8, clouds: '1', vis: 80, timeLimit: 15, maxFpm: 400, endAt: 'land', callsign: 'Cessna 4KS' },
+];
+let missions;
+try { missions = JSON.parse(localStorage.getItem('fs.missions') || 'null'); } catch (e) { missions = null; }
+if (!Array.isArray(missions) || !missions.length) missions = BUILTIN.map(m => ({ ...m }));
+const saveMissions = () => { try { localStorage.setItem('fs.missions', JSON.stringify(missions)); } catch (e) { /* storage unavailable */ } };
+const curMission = () => missions.find(m => m.id === C.missionId) || missions[0] || null;
+const MD = { mdName: 'name', mdBrief: 'brief', mdAc: 'ac', mdDep: 'dep', mdStart: 'start', mdDest: 'dest', mdPax: 'pax', mdCargo: 'cargo', mdEnd: 'endAt', mdTod: 'tod', mdVis: 'vis', mdWindDir: 'windDir', mdWindSpd: 'windSpd', mdClouds: 'clouds', mdTime: 'timeLimit', mdFpm: 'maxFpm', mdCall: 'callsign' };
+const NUMK = new Set(['pax', 'cargo', 'tod', 'vis', 'windDir', 'windSpd', 'timeLimit', 'maxFpm']);
+$('mdAc').innerHTML = AIRCRAFT.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('');
+function renderMissions() {
+  const m = curMission();
+  $('mdSel').innerHTML = missions.map(x => `<option value="${esc(x.id)}">${esc(x.name || 'Untitled')}${x.dep ? ' — ' + esc(x.dep) + (x.dest && x.dest !== x.dep ? ' → ' + esc(x.dest) : '') : ''}</option>`).join('');
+  $('mdBox').querySelectorAll('input:not([type=file]),textarea,select:not(#mdSel)').forEach(el => { el.disabled = !m; });
+  if (!m) { $('mdInfo').textContent = 'No missions. Press New to make one.'; return; }
+  $('mdSel').value = m.id;
+  for (const [id, k] of Object.entries(MD)) $(id).value = m[k] ?? '';
+  $('mdWps').value = (m.waypoints || []).join('\n');
+  missionInfo();
+}
+function missionInfo() {
+  const m = curMission(); if (!m) return;
+  const spec = AIRCRAFT.find(a => a.id === m.ac) || AIRCRAFT[0], errs = [], have = W.airports.size > 0;
+  if (!m.dep) errs.push('Set a departure airport');
+  else if (have && !W.airports.has(m.dep)) errs.push(`Unknown airport ${m.dep}`);
+  if (m.dest && have && !W.airports.has(m.dest)) errs.push(`Unknown airport ${m.dest}`);
+  const wps = (m.waypoints || []).map(w => ({ w, p: have ? parseWaypoint(w) : {} }));
+  for (const x of wps) if (!x.p) errs.push(`Waypoint "${x.w}" not understood`);
+  const seats = seatsOf(spec);
+  if (m.pax > seats) errs.push(`The ${spec.name} has ${seats} seats`);
+  if (m.pax && m.start !== 'gate') errs.push('Passengers board only with a gate start (they are counted as aboard)');
+  if (m.endAt === 'runway' && m.start !== 'gate' && m.start !== 'runway') errs.push('"Cleared at the runway" needs a ground start');
+  const r = have && m.dep ? routeInfo(m.dep, m.dest, wps.map(x => x.p).filter(Boolean), spec) : null;
+  $('mdInfo').textContent = errs.length ? errs.join(' · ') : r && r.txt ? 'Route ' + r.txt : 'Local flight';
+  $('mdInfo').style.color = errs.length && !/counted as aboard/.test(errs.join()) ? 'var(--bad)' : '';
+}
+function applyMission(m, ui) {
+  if (AIRCRAFT.some(a => a.id === m.ac)) C.ac = m.ac;
+  if (m.dep && W.airports.has(m.dep)) { if (C.apt !== m.dep) C.rwy = ''; C.apt = m.dep; }
+  if (m.start) C.start = m.start;
+  for (const k of ['tod', 'windDir', 'windSpd', 'vis']) if (m[k] !== '' && m[k] != null && isFinite(+m[k])) C[k] = +m[k];
+  if (m.clouds != null && m.clouds !== '') C.clouds = String(m.clouds);
+  save();
+  if (!ui) return;
+  selectAc(C.ac); if (W.airports.has(C.apt)) selectApt(C.apt);
+  $('startSel').value = C.start; $('clouds').value = C.clouds;
+  for (const id of ['tod', 'windDir', 'windSpd', 'vis']) { $(id).value = C[id]; $(id).dispatchEvent(new Event('input')); }
+}
+$('mdSel').addEventListener('change', () => { C.missionId = $('mdSel').value; save(); renderMissions(); if (C.mission === 'custom') applyMission(curMission(), true); updateSummary(); });
+$('mdBox').addEventListener('input', e => {
+  const m = curMission(); if (!m || e.target.id === 'mdSel' || e.target.id === 'mdFile') return;
+  const id = e.target.id;
+  if (id === 'mdWps') m.waypoints = e.target.value.split('\n').map(s => s.trim()).filter(Boolean);
+  else if (MD[id]) { const k = MD[id]; let v = e.target.value; if (k === 'dep' || k === 'dest') v = v.trim().toUpperCase(); if (NUMK.has(k)) v = v === '' ? 0 : +v; m[k] = v; }
+  saveMissions(); missionInfo();
+  if (id === 'mdName' || id === 'mdDep' || id === 'mdDest') { const o = $('mdSel').selectedOptions[0]; if (o) o.textContent = (m.name || 'Untitled') + (m.dep ? ' — ' + m.dep + (m.dest && m.dest !== m.dep ? ' → ' + m.dest : '') : ''); }
+  if (C.mission === 'custom' && ['mdAc', 'mdDep', 'mdStart'].includes(id)) { applyMission(m, false); updateSummary(); }
+});
+const newId = () => 'm' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
+$('mdNew').addEventListener('click', () => { const m = { id: newId(), name: 'New mission', brief: '', ac: C.ac && !VEHICLE_MAP.has(C.ac) ? C.ac : 'a320', dep: C.apt, start: 'gate', dest: '', pax: 0, cargo: 0, waypoints: [], tod: C.tod, windDir: C.windDir, windSpd: C.windSpd, clouds: C.clouds, vis: C.vis, timeLimit: 0, maxFpm: 0, endAt: 'park', callsign: '' }; missions.push(m); C.missionId = m.id; save(); saveMissions(); renderMissions(); $('mdName').focus(); $('mdName').select(); });
+$('mdDup').addEventListener('click', () => { const s = curMission(); if (!s) return; const m = JSON.parse(JSON.stringify(s)); m.id = newId(); m.name = (s.name || 'Mission') + ' (copy)'; missions.push(m); C.missionId = m.id; save(); saveMissions(); renderMissions(); });
+$('mdDel').addEventListener('click', () => { const s = curMission(); if (!s || !confirm(`Delete the mission "${s.name}"?`)) return; missions = missions.filter(x => x !== s); C.missionId = missions[0] ? missions[0].id : ''; save(); saveMissions(); renderMissions(); updateSummary(); });
+$('mdExport').addEventListener('click', () => {
+  const s = curMission(); if (!s) return;
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ flightSimMission: 1, ...s }, null, 2)], { type: 'application/json' }));
+  const a = document.createElement('a'); a.href = url; a.download = (s.name || 'mission').replace(/[^\w-]+/g, '_') + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+});
+$('mdImport').addEventListener('click', () => $('mdFile').click());
+$('mdFile').addEventListener('change', async () => {
+  const f = $('mdFile').files[0]; $('mdFile').value = ''; if (!f) return;
+  try {
+    const j = JSON.parse(await f.text()), list = Array.isArray(j) ? j : [j]; let n = 0;
+    for (const o of list) {
+      if (!o || typeof o !== 'object') continue;
+      const m = { id: newId(), name: String(o.name || 'Imported mission').slice(0, 60), brief: String(o.brief || '').slice(0, 500), ac: String(o.ac || 'a320'), dep: String(o.dep || '').toUpperCase().slice(0, 8), start: ['gate', 'runway', 'final', 'pattern', 'cruise'].includes(o.start) ? o.start : 'gate',
+        dest: String(o.dest || '').toUpperCase().slice(0, 8), waypoints: Array.isArray(o.waypoints) ? o.waypoints.map(String).slice(0, 40) : [], endAt: ['park', 'land', 'runway'].includes(o.endAt) ? o.endAt : 'park', callsign: String(o.callsign || '').slice(0, 24), clouds: String(o.clouds ?? '1') };
+      for (const k of NUMK) m[k] = isFinite(+o[k]) ? +o[k] : 0;
+      missions.push(m); C.missionId = m.id; n++;
+    }
+    save(); saveMissions(); renderMissions(); toast(n ? `Imported ${n} mission${n > 1 ? 's' : ''}` : 'No missions in that file');
+  } catch (e) { toast('That file is not a mission (JSON)'); }
+});
 document.querySelectorAll('[data-set]').forEach(el => {
   const k = el.dataset.set;
   if (el.type === 'radio') el.checked = S[k] === el.value; else if (el.type === 'checkbox') el.checked = !!S[k]; else el.value = S[k];
@@ -250,6 +365,8 @@ function renderKeys() {
     t('Simple — WASD / arrows', [[k('W S') + ' or ' + k('↑ ↓'), 'Pitch down / up (stick forward / back)'], [k('A D') + ' or ' + k('← →'), 'Roll left / right'], [k('Q E'), 'Rudder left / right'], [k('Shift Ctrl'), 'Throttle up / down (also + − or PgUp PgDn); tap Shift again at 100% for afterburner'], ['', 'Automatic trim, turn coordination, wings-level and stall protection']], S.scheme === 'simple') +
     t('Advanced — full aircraft controls', [[k('↑ ↓') + ' / ' + k('Num8 Num2'), 'Elevator (push / pull)'], [k('← →') + ' / ' + k('Num4 Num6'), 'Ailerons'], [k('Q E'), 'Rudder and nosewheel steering'], [k('Shift Ctrl') + ' ' + k('PgUp PgDn'), 'Throttle up / down; ' + k('F1') + ' idle, ' + k('F2 F3') + ' step, ' + k('F4') + ' full / afterburner'], [k('[ ]') + ' / ' + k('Num7 Num1'), 'Elevator trim nose down / up'], [k('Y'), 'Mouse yoke on / off'], [k('Backspace'), 'Reverse thrust (on ground, idle)'], [k('P'), 'Autopilot (heading, altitude) — panel bottom right'], ['Gamepad', 'Left stick pitch/roll, right stick rudder, triggers throttle, A gun, B missile, X flares, Y camera']], S.scheme === 'advanced') +
     t('Aircraft systems', [[k('G'), 'Landing gear'], [k('F V'), 'Flaps extend / retract one notch'], [k('B'), 'Wheel brakes (hold); ' + k('Shift') + '+' + k('B') + ' parking brake'], [k('/'), 'Speed brake / spoilers'], [k('L'), 'Exterior lights'], [k('P'), 'Autopilot engage / disengage']]) +
+    t('Air traffic control', [[k('`') + ' or ' + k("'"), 'Radio menu (or click RADIO in the ATC box, top right); then ' + k('1') + '–' + k('9') + ' to choose: IFR clearance, pushback, taxi, ready for departure, higher / lower, direct, descent, landing, going around, mayday'], ['', 'Controllers hand you from Clearance → Ground → Tower → Departure → Center → Approach → Tower → Ground. Fly the assigned altitude and heading (shown in the box; Set AP copies them to the autopilot). Deviations, takeoffs or landings without a clearance and speeding below 10,000 ft are noted in the flight result'], ['', 'Traffic advisories call out nearby aircraft; TRAFFIC warns when one is within about a mile']]) +
+    t('Airports, taxiing and airline flights', [[k('6'), 'Ask ground control for a taxi route (to the runway, or to a stand after landing): green centreline lights lead the way, red stop bars at the hold line'], [k('7'), 'Pushback from the gate (doors closed); ' + k('A D') + ' swing the tail, ' + k('7') + ' again to stop'], [k('8'), 'Taxi assist: speed hold (you steer) → auto-taxi along the route → off. ' + k('Shift Ctrl') + ' change the taxi speed'], [k('9'), 'Doors open / closed (parking brake set). At a gate the jet bridge connects and passengers board or leave'], [k('0'), 'Operations panel on / off'], [k('A D'), 'On the ground below 40 kt also steer the nosewheel'], [k('.'), 'On the ground: speed up boarding ×10 / ×60 · in flight with the autopilot on: time ×2 / ×4'], [k('Shift') + '+' + k('P'), 'Autopilot NAV: fly the flight plan, then the final approach'], ['', 'Stop at the hold line and wait for the takeoff clearance. After landing, follow the docking display at the stand: stop on STOP and set the parking brake']]) +
     t('Views and display', [[k('Tab'), 'Next camera'], [k('1 2 3 4 5'), 'Cockpit, chase, orbit, fly-by, tower'], ['Mouse drag', 'Look around / orbit'], ['Wheel', 'Zoom'], [k('H'), 'HUD and data on / off'], [k('M'), 'Moving map'], [k('I'), 'Instrument panel'], [k('Esc'), 'Pause menu']]) +
     t('Combat', [[k('Space'), 'Guns (hold)'], [k('Enter'), 'Fire selected missile'], [k('R'), 'Select IR / radar / air-to-ground missile'], [k('T'), 'Next target (the sim also auto-tracks what you look at)'], [k('U'), 'Designate / lock what is in the centre of view (or a ground point)'], [k('K'), 'Radar range'], [k('Shift') + k('K'), 'Radar on / standby'], [k('J'), 'Target camera'], [k('N'), 'Release bomb (follow the CCIP pipper)'], [k('C'), 'Flares']]) +
     t('Zoom', [[k('Z'), 'Zoom 1× / 2× / 4× / 8×'], [k('X'), 'Hold to zoom in close'], ['Mouse wheel', 'Zoom (cockpit) / camera distance']]) +
@@ -262,7 +379,10 @@ function updateSummary() {
   const [ri, e] = (C.rwy || '').split(':'), rw = ri ? W.runways[+ri] : null;
   if (a.cls) { const sea = a.cls === 'ship' || a.cls === 'sub'; $('sumLine').textContent = `${a.name} · ${sea ? 'off the coast near ' + C.apt : 'at ' + C.apt} · ${C.mission === 'free' ? (sea ? 'Free sailing' : 'Free drive') : 'Battle'}`; $('flyBtn').textContent = $('flyBtn').disabled ? 'Loading…' : sea ? 'Sail' : 'Drive'; return; }
   if (!$('flyBtn').disabled) $('flyBtn').textContent = 'Fly';
-  $('sumLine').textContent = `${a.name} · ${C.apt}${rw ? ' RWY ' + (e === '1' ? rw.id1 : rw.id2) : ''} · ${$('startSel').selectedOptions[0]?.textContent.split(',')[0] || ''} · ${({ free: 'Free flight', battle: 'Battle', dogfight: 'Air combat', strike: 'Ground strike', naval: 'Naval strike' })[C.mission]}`;
+  const m = C.mission === 'custom' ? curMission() : null;
+  const what = C.mission === 'airline' ? `Airline flight${C.dest ? ' to ' + C.dest : ''}` : m ? `Mission: ${m.name}` : ({ free: 'Free flight', battle: 'Battle', dogfight: 'Air combat', strike: 'Ground strike', naval: 'Naval strike', custom: 'My missions (none)' })[C.mission];
+  $('sumLine').textContent = `${a.name} · ${C.apt}${rw && C.start !== 'gate' ? ' RWY ' + (e === '1' ? rw.id1 : rw.id2) : ''} · ${$('startSel').selectedOptions[0]?.textContent.split(/[,(]/)[0].trim() || ''} · ${what}`;
+  airlineInfo();
 }
 document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
 function showTab(t) { document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === t)); document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === 'p-' + t)); }
@@ -298,7 +418,7 @@ async function startDrive(spec) {
   $('menu').classList.remove('show'); $('pause').classList.remove('show'); $('end').classList.remove('show'); $('loading').classList.add('show');
   if (veh) { veh.dispose(); veh = null; }
   if (model && !plane?.isVehicle) scene.remove(model.root);
-  plane = null; model = null; cockpit = null; tub = null; service.reset(); resetOrdnance(scene);
+  plane = null; model = null; cockpit = null; tub = null; service.reset(); resetOrdnance(scene); ops.reset(); atc.reset(); simRate = 1;
   let o = geoAlong(rw, end, 0), hdg = (end === 1 ? rw.hdg1 : rw.hdg2) * D2R;
   W.setOrigin(o.lat, o.lon); W.resetDynamic(); combat.reset();
   W.setTime(C.tod); W.setVisibility(C.vis);
@@ -342,7 +462,7 @@ async function startDrive(spec) {
     tick();
   });
   if (!sea) veh.place(veh.pos.x, veh.pos.z, veh.hdg);   // elevation refined while loading
-  if (C.mission !== 'free') setupBattle(combat, veh, { difficulty: +C.difficulty, bandits: C.bandits, enemySpec: AIRCRAFT.find(a => a.id === C.enemyType) }, { Warship, Bandit });
+  if (isCombat() || C.mission === 'battle') setupBattle(combat, veh, { difficulty: +C.difficulty, bandits: C.bandits, enemySpec: AIRCRAFT.find(a => a.id === C.enemyType) }, { Warship, Bandit });
   else toast(sea ? `${spec.name} · ${C.apt} coast · W/S engine orders, A/D rudder` : `${spec.name} · ${C.apt} · W/S drive, A/D steer`, 5);
   $('loading').classList.remove('show');
   state = 'fly'; flightStart = performance.now(); crashT = 0;
@@ -351,10 +471,12 @@ async function startDrive(spec) {
 }
 
 async function startFlight() {
+  let mission = null;
+  if (C.mission === 'custom') { const m = curMission(); if (!m) { toast('No mission selected — make one in the Mission tab'); return; } applyMission(m, false); mission = JSON.parse(JSON.stringify(m)); }
   if (VEHICLE_MAP.has(C.ac)) return startDrive(VEHICLE_MAP.get(C.ac));
   if (!W.airports.has(C.apt)) { toast('Runway data is still loading'); return; }
   if (veh) { veh.dispose(); veh = null; plane = null; model = null; }
-  service.reset(); resetOrdnance(scene);
+  service.reset(); resetOrdnance(scene); ops.reset(); atc.reset(); simRate = 1;
   snd.init(); applySettings();
   fx.infAmmo = C.infAmmo; fx.invuln = C.invuln;
   const spec = AIRCRAFT.find(a => a.id === C.ac), ap = W.airports.get(C.apt);
@@ -374,6 +496,18 @@ async function startFlight() {
   const elev = end === 1 ? rw.e1 : rw.e2, hdg = end === 1 ? rw.hdg1 : rw.hdg2;
   W.setClouds(+C.clouds, elev + C.cloudBase * FT);
   pendingHangars = rw;
+  // airline flight: passengers, the destination and a fuel plan
+  if (C.mission === 'airline') {
+    const seats = seatsOf(spec), dest = W.airports.has(C.dest) ? C.dest : C.apt;
+    mission = { name: '', dest, pax: Math.round(seats * C.loadPct / 100), cargo: Math.round(spec.payloadMax * 0.1 * C.loadPct / 100), waypoints: [], endAt: 'park', callsign: C.flightNo, fuel: 'auto' };
+  }
+  // gate start: load the airport layout (OpenStreetMap, or a generated one) and pick a stand
+  let gate = null;
+  if (C.start === 'gate') {
+    $('loadText').textContent = 'Loading the airport layout…';
+    gate = await Promise.race([ops.prepareGate(C.apt, spec, t => { $('loadText').textContent = t; }), new Promise(r => setTimeout(() => r(null), 45000))]).catch(e => { console.warn(e); return null; });
+    if (!gate) { ops.atGate = false; ops.stand = null; toast('No gate layout for this airport — starting on the runway', 5); }
+  }
   // aircraft
   if (model) scene.remove(model.root);
   model = buildAircraft(spec); scene.add(model.root);
@@ -393,7 +527,10 @@ async function startFlight() {
   plane = new Plane(spec, model, { fuelFrac: C.fuelPct / 100, payFrac: spec.mil ? 0 : C.payPct / 100 });
   const a = spec.aero, nF = a.flaps.length - 1;
   let p, spd = 0, ground = true, alt;
-  if (C.start === 'runway') {
+  if (gate) {
+    p = new THREE.Vector3(gate.x, W.heightLocal(gate.x, gate.z) + spec.geo.gear.h + 0.05, gate.z);
+    plane.flapIdx = 0; plane.flapPos = 0; plane.thr = 0;
+  } else if (C.start === 'runway' || C.start === 'gate') {
     const g = geoAlong(rw, end, Math.min(80, rw.len * 0.05)), l = W.toLocal(g.lat, g.lon);
     alt = W.heightAt(g.lat, g.lon) + spec.geo.gear.h + 0.15;
     p = new THREE.Vector3(l.x, alt, l.z);
@@ -412,7 +549,7 @@ async function startFlight() {
     plane.thr = C.start === 'final' ? 0.45 : C.start === 'pattern' ? 0.55 : 0.82;
     if (spec.eng.type === 'turbofan' && C.start === 'cruise') plane.thr = 0.9;
   }
-  plane.setFlightState(p, hdg, spd, ground);
+  plane.setFlightState(p, gate ? gate.hdg : hdg, spd, ground);
   if (!ground) { plane.n1 = 0.22 + 0.78 * plane.thr; if (C.start === 'final') { plane.gearDown = true; plane.gearPos = 1; } }
   plane.agl = ground ? 0 : 500;
   if (ground && spec.geo.gear.type === 'tail') plane.pos.y += 0.3;
@@ -442,14 +579,18 @@ async function startFlight() {
     plane.vel.set(0, 0, 0); plane.w.set(0, 0, 0);
     model.root.position.copy(plane.pos);
   }
-  if (C.mission !== 'free') {
+  ops.attach(plane, model, spec, { mission, dep: C.apt, rw, end, wind: { dir: C.windDir, spd: C.windSpd }, ground });
+  if (gate) { plane.vel.set(0, 0, 0); hud.mapRange = 2; }
+  if (!isCombat()) atc.attach(plane, spec, { start: gate ? 'gate' : C.start === 'gate' ? 'runway' : C.start, mission });
+  if (isCombat()) {
     if (!spec.weapons) toast('This aircraft is unarmed — evade!', 4);
     combat.setupMission(C.mission === 'battle' ? 'dogfight' : C.mission, { bandits: C.bandits, difficulty: +C.difficulty, enemyType: C.enemyType }, AIRCRAFT);
-  } else toast(`${aptLabel(C.apt).split(' — ')[0]} RWY ${end === 1 ? rw.id1 : rw.id2} · wind ${String(C.windDir).padStart(3, '0')}/${C.windSpd} kt`, 4);
+  } else if (mission && mission.brief) toast(mission.brief, 8);
+  else if (!(mission && mission.pax && gate)) toast(`${aptLabel(C.apt).split(' — ')[0]} ${gate ? 'stand ' + gate.ref + (gate.generated ? ' (generated layout)' : '') : 'RWY ' + (end === 1 ? rw.id1 : rw.id2)} · wind ${String(C.windDir).padStart(3, '0')}/${C.windSpd} kt${gate ? '\n9 close doors · 7 push back · 6 taxi route · 8 taxi assist' : ''}`, gate ? 7 : 4);
   $('loading').classList.remove('show');
   state = 'fly'; flightStart = performance.now(); callouts = {}; crashT = 0;
   applySettings();
-  $('hint').textContent = 'Esc menu · Tab camera · H HUD · M map · ' + (S.scheme === 'simple' ? 'WASD fly · Shift/Ctrl throttle · 1 cockpit' : 'arrows fly · PgUp/PgDn throttle');
+  $('hint').textContent = 'Esc menu · Tab camera · H HUD · M map · ' + (S.scheme === 'simple' ? 'WASD fly · Shift/Ctrl throttle · 1 cockpit' : 'arrows fly · PgUp/PgDn throttle') + ' · 6 taxi route · 7 pushback · 8 taxi assist · 9 doors · 0 ops panel';
 }
 $('flyBtn').addEventListener('click', () => { menuFromPause = false; startFlight(); });
 
@@ -459,16 +600,26 @@ const axis = { pitch: 0, roll: 0, yaw: 0 };
 let mouse = { x: 0, y: 0, down: false, lx: 0, ly: 0 };
 const PREVENT = new Set(['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'F1', 'F2', 'F3', 'F4', 'Backspace', 'PageUp', 'PageDown', 'Slash', 'Enter', 'Quote']);
 addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT' && e.target.type === 'text') return;
+  if (e.target.tagName === 'TEXTAREA' || (e.target.tagName === 'INPUT' && /^(text|number)$/.test(e.target.type))) return;
   if (state === 'fly' && (PREVENT.has(e.code) || e.ctrlKey)) e.preventDefault();
   keys.add(e.code);
   if (e.repeat) return;
+  if (state === 'fly' && plane && !plane.isVehicle && atc.on) {   // the ATC radio menu
+    if (e.code === 'Backquote' || e.code === 'Quote') { atc.toggleMenu(); return; }
+    if (atc.menu) {
+      if (e.code === 'Escape') { atc.toggleMenu(); return; }
+      const m = /^(?:Digit|Numpad)([1-9])$/.exec(e.code); if (m) { atc.choose(+m[1] - 1); return; }
+    }
+  }
   if (e.code === 'Escape') { if (state === 'fly') pause(); else if (state === 'paused') resume(); else if (menuFromPause) backToFlight(); return; }
   if (state !== 'fly' || !plane) return;
   const pl = plane, sp = pl.spec;
   if (e.code === 'KeyO') { service.request(pl, e.shiftKey); return; }
   if (e.code === 'Period') {
     if (pl.isVehicle && (pl.cls === 'ship' || pl.cls === 'sub') && !service.job && !(service.tanker && service.tanker.contact)) { seaWarp = seaWarp >= 8 ? 1 : seaWarp * 2; toast('Time compression ×' + seaWarp + (seaWarp > 1 ? ' — drops to ×1 on a threat' : ''), 1.6); }
+    else if (!pl.isVehicle && ops.canWarp()) ops.cycleWarp();
+    else if (!pl.isVehicle && !service.job && !(service.tanker && service.tanker.contact) && (simRate > 1 || (!pl.wow && pl.ap.on && pl.agl > 300))) { simRate = simRate >= 4 ? 1 : simRate * 2; toast('Time compression ×' + simRate + (simRate > 1 ? ' — autopilot cruise only' : ''), 1.6); }
+    else if (!pl.isVehicle && !service.job) toast('Time compression: in flight with the autopilot on, above 1,000 ft · on the ground it speeds up boarding', 3);
     else service.cycleWarp();
     return;
   }
@@ -499,7 +650,8 @@ addEventListener('keydown', e => {
     case 'Slash': pl.spoiler = pl.spoiler ? 0 : 1; toast('Speed brake ' + (pl.spoiler ? 'extended' : 'retracted')); break;
     case 'Backspace': if (pl.wow && pl.thr < 0.3) { pl.reverser = !pl.reverser; toast('Reverse thrust ' + (pl.reverser ? 'on' : 'off')); } else if (pl.reverser) pl.reverser = false; else toast('Reverse only on the ground at idle'); break;
     case 'KeyL': lightsOn = !lightsOn; toast('Lights ' + (lightsOn ? 'on' : 'off')); break;
-    case 'KeyP': toggleAP(); break;
+    case 'KeyP': if (e.shiftKey) { pl.ap.nav = !pl.ap.nav; toast(pl.ap.nav ? (ops.nav.length ? 'Autopilot NAV: following the flight plan' : 'NAV armed — no flight plan in this flight') : 'Autopilot NAV off (heading mode)', 2); updateAPPanel(); } else toggleAP(); break;
+    case 'Digit6': case 'Digit7': case 'Digit8': case 'Digit9': case 'Digit0': ops.key(e.code); break;
     case 'KeyY': S.mouseYoke = !S.mouseYoke; save(); toast('Mouse yoke ' + (S.mouseYoke ? 'on' : 'off')); break;
     case 'Tab': cycleView(); break;
     case 'Digit1': setView('cockpit'); break; case 'Digit2': setView('chase'); break; case 'Digit3': setView('orbit'); break; case 'Digit4': setView('flyby'); break; case 'Digit5': setView('tower'); break;
@@ -602,6 +754,8 @@ function readInput(dt) {
       for (let i = 0; i < gp.buttons.length; i++) padPrev[i] = b(i);
     }
   }
+  // on the ground at taxi speed the roll keys steer the nosewheel too (a tiller), so A / D or ← → taxi the aircraft
+  if (pl.wow && pl.vel.length() < 20 && !S.mouseYoke) { yaw = clamp(yaw + roll, -1, 1); roll = 0; }
   return { pitch, roll, yaw, scheme: S.scheme, sens: +S.sens, crashes: S.crashes, fuelUse: S.fuelUse, torque: S.torque };
 }
 const padPrev = [];
@@ -616,7 +770,8 @@ function updateAPPanel() {
   if (!plane) return;
   const ap = plane.ap;
   $('apState').textContent = ap.on ? 'ON' : 'OFF'; $('apState').classList.toggle('on', !!ap.on);
-  $('apMaster').classList.toggle('on', !!ap.on); $('apAT').classList.toggle('on', !!ap.at);
+  $('apMaster').classList.toggle('on', !!ap.on); $('apAT').classList.toggle('on', !!ap.at); $('apNav').classList.toggle('on', !!ap.nav);
+  $('apNavSt').textContent = ap.nav && ops.navT ? ops.navT.name.slice(0, 9) : ap.nav ? 'ARMED' : 'HDG';
   document.querySelectorAll('#ap .mode[data-ap="sync"]').forEach(b => b.classList.toggle('on', !!ap.on));
   $('apHdg').textContent = String(Math.round(ap.hdg)).padStart(3, '0'); $('apAlt').textContent = Math.round(ap.alt / FT).toLocaleString(); $('apSpd').textContent = Math.round(ap.spd);
 }
@@ -624,6 +779,7 @@ $('ap').addEventListener('click', e => {
   const b = e.target.closest('[data-ap]'); if (!b || !plane) return;
   const ap = plane.ap, a = b.dataset.ap;
   if (a === 'master') toggleAP();
+  else if (a === 'nav') { ap.nav = !ap.nav; if (ap.nav && !ops.nav.length) toast('No flight plan in this flight'); }
   else if (a === 'at') { ap.at = !ap.at; if (!ap.spd) ap.spd = Math.round(plane.ias / KT); ap.ti = plane.thr; }
   else if (a === 'sync') { ap.hdg = Math.round(plane.heading); ap.alt = Math.round(plane.pos.y / FT / 100) * 100 * FT; ap.spd = Math.round(plane.ias / KT); }
   else if (a === 'hdg-') ap.hdg = (ap.hdg + 355) % 360; else if (a === 'hdg+') ap.hdg = (ap.hdg + 5) % 360;
@@ -810,7 +966,7 @@ function syncModel(dt) {
       else tub.planes[0].set(_v.set(1, 0, 0), 1e9);   // nothing is inside all six planes → nothing clipped
     }
     if (cockpit.group.visible) { const cl = combat.radarOn ? combat.allContacts().filter(e => e.hostile || e.kind !== 'ground' || e === combat.sel).slice(0, 200).map(e => ({ pos: e.pos, vel: e.vel, kind: e.kind, hostile: !!e.hostile, ref: e, name: e.name })) : [];
-      cockpit.update(pl, { plane: pl, units: S.units, combat, combatOn: !!(C.mission !== 'free' || pl.spec.mil), contacts: cl, radarRange: Math.round(combat.radarRange / 1852) }); }
+      cockpit.update(pl, { plane: pl, units: S.units, combat, combatOn: !!(isCombat() || pl.spec.mil), contacts: cl, radarRange: Math.round(combat.radarRange / 1852) }); }
   }
   P.gear.visible = pl.gearPos > 0.02; P.gear.scale.y = 0.25 + 0.75 * pl.gearPos;
   const flick = 0.85 + Math.random() * 0.3;
@@ -854,6 +1010,7 @@ function processEvents() {
     if (ev === 'touch') {
       const fpm = Math.round(-pl.touchV / FT * 60);
       snd.play('touch', 0, clamp(-pl.touchV / 2, 0.3, 1.5));
+      { const tg = W.toGeo(pl.pos.x, pl.pos.z), ti = W.groundInfo(tg.lat, tg.lon); ops.onTouch(fpm, ti.rw ? ti.rw.apt : null); }
       if (pl.vel.length() > 20) { for (const c of model.contacts) if (c.brake) combat.trail(c.p.clone().applyQuaternion(pl.q).add(pl.pos), 'tyre'); toast(`Touchdown ${fpm} ft/min${fpm < 240 ? ' — smooth' : fpm < 600 ? '' : ' — firm'}`, 2.5); }
     } else if (ev === 'hard') toast('Hard landing — gear damaged', 2);
     else if (ev === 'apoff') { toast('Autopilot disconnect'); snd.say('Autopilot', 'ap'); updateAPPanel(); }
@@ -903,7 +1060,7 @@ function exitToMenu() {
   state = 'menu'; menuFromPause = false; $('pause').classList.remove('show'); $('backBtn').style.display = 'none'; $('menu').classList.add('show'); $('ap').style.display = 'none';
   if (veh) { veh.dispose(); veh = null; } else if (model) scene.remove(model.root);
   plane = null; model = null; combat.reset(); combat.player = null; shadow.visible = false; $('hint').textContent = '';
-  service.reset(); resetOrdnance(scene);
+  service.reset(); resetOrdnance(scene); ops.reset(); atc.reset(); simRate = 1;
   menuOrigin();
 }
 function showEnd(title, text, cont) {
@@ -914,9 +1071,11 @@ function showEnd(title, text, cont) {
 // ---------------- main loop ----------------
 let last = performance.now(), simTime = 0, frames = 0;
 const _camDir = new THREE.Vector3();
-function frame(t) {
-  requestAnimationFrame(frame);
-  const dt = Math.min(0.05, (t - last) / 1000); last = t;
+function frame(t) { requestAnimationFrame(frame); tick(t); }
+window.__fs.tick = (n = 1, ms = 1000 / 60) => { for (let i = 0; i < n; i++) tick(last + ms); };   // debugging: step the sim without the display loop
+window.__fs.atc = atc; window.__fs.ops = ops; window.__fs.keys = keys;
+function tick(t) {
+  const dt = clamp((t - last) / 1000, 0, 0.05); last = Math.max(last, t);
   if (state === 'fly' && plane && plane.isVehicle) {
     const pl = plane;
     camera.getWorldDirection(_camDir);
@@ -943,17 +1102,26 @@ function frame(t) {
   } else if (state === 'fly' && plane) {
     const inp = readInput(dt);
     const pl = plane;
+    ops.pre(dt, inp, keys);   // pushback and taxi assist take over the controls they need
+    if (simRate > 1 && (pl.wow || !pl.ap.on || pl.agl < 300 || pl.crashed || combat.mws > 0 || service.job)) { simRate = 1; toast('Time compression off', 1.5); }
+    const sdt = dt * simRate;
     // autothrottle
     if (pl.ap.at && !pl.crashed) { const err = pl.ap.spd - pl.ias / KT; pl.ap.ti = clamp(pl.ap.ti + err * 0.004 * dt, 0, 1); pl.thr = clamp(pl.ap.ti + err * 0.03, 0, 1); }
     const g = W.toGeo(pl.pos.x, pl.pos.z), gi = W.groundInfo(g.lat, g.lon);
     pl.agl = pl.pos.y - gi.h - pl.gearH;
     const low = pl.pos.y - gi.h < model.radius * 2 + 60;
     env.ground = low ? (x, z) => { const q = W.toGeo(x, z); return W.groundInfo(q.lat, q.lon); } : () => ({ h: -1e6 });
-    const n = Math.ceil(dt / (1 / 240)), h = dt / n;
+    const n = Math.ceil(sdt / (1 / 240)), h = sdt / n;
     for (let i = 0; i < n && !pl.crashed; i++) { simTime += h; env.time = simTime; pl.step(h, inp, env); }
     if (!pl.crashed && pl.agl < 700) obstacleCollisions(pl);
     if (pendingHangars && W.ensureAirportHangars(pendingHangars)) pendingHangars = null;
     processEvents();
+    ops.post(sdt);
+    atc.update(sdt);
+    if (ops.result && !ops.resultShown && !pl.crashed) {
+      ops.resultShown = true; const R = ops.result;
+      setTimeout(() => { if (state === 'fly' && plane === pl) { state = 'end'; showEnd(R.title, R.text, true); } }, R.ok ? 2500 : 600);
+    }
     if (!pl.crashed) syncModel(dt);
     if (firing && pl.spec.weapons && !pl.crashed) firing = combat.playerGun(dt); else firing = false;
     combat.update(dt);
@@ -983,15 +1151,17 @@ function frame(t) {
   if (state !== 'paused' && !(menuFromPause && state !== 'fly')) updateCamera(dt);
   if (plane && state === 'fly') applyZoom(dt);
   if (plane) combat.look = view === 'cockpit' || plane.isVehicle ? new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion) : null;
-  W.update(state === 'paused' || menuFromPause ? 0 : dt * (plane && plane.isVehicle ? seaWarp : 1), camera, { agl: plane ? (plane.isVehicle ? Math.max(2, camera.position.y - W.heightLocal(camera.position.x, camera.position.z)) : plane.agl) : 1000, buildings: S.buildings, trees: S.trees });
+  W.update(state === 'paused' || menuFromPause ? 0 : dt * (plane && plane.isVehicle ? seaWarp : state === 'fly' ? simRate : 1), camera, { agl: plane ? (plane.isVehicle ? Math.max(2, camera.position.y - W.heightLocal(camera.position.x, camera.position.z)) : plane.agl) : 1000, buildings: S.buildings, trees: S.trees });
   const inside = !!plane && plane.isVehicle && view === 'cockpit' && plane.inside && state !== 'menu';
   if (inside) { plane.interior.update(plane, { dt, cs: combat, torps: ordnanceList(), units: S.units }); if (plane.interior.render) plane.interior.render(renderer, scene, plane, combat); }
   const camDepth = W.SEA - camera.position.y, underwater = !!plane && !inside && camDepth > 0.4;
   uw.update(camera, underwater, camDepth, dt);
-  if (plane) hud.draw({ plane, camera, combat, combatOn: !!(C.mission !== 'free' || plane.spec.mil), view, units: S.units, hudOn, mapOn, panel: S.panel, cockpit3d: S.cockpit3d, hudAlways: S.hudAlways, scheme: S.scheme, agl: plane.agl, pullUp: plane._warn?.pullUp, gearWarn: plane._warn?.gearWarn,
-    service: service.status(plane), mapMarks: service.marks(), torpedoes: ordnanceList(), underwater, inside, seaWarp, camDepth, scopeUp: camState.scopeUp !== false });
+  if (plane) hud.draw({ plane, camera, combat, combatOn: !!(isCombat() || plane.spec.mil), view, units: S.units, hudOn, mapOn, panel: S.panel, cockpit3d: S.cockpit3d, hudAlways: S.hudAlways, scheme: S.scheme, agl: plane.agl, pullUp: plane._warn?.pullUp, gearWarn: plane._warn?.gearWarn,
+    service: service.status(plane), mapMarks: service.marks(), torpedoes: ordnanceList(), underwater, inside, seaWarp: plane.isVehicle ? seaWarp : simRate, camDepth, scopeUp: camState.scopeUp !== false,
+    ops: plane.isVehicle ? null : ops.hud(), ta: !plane.isVehicle && atc.ta, mapPaths: plane.isVehicle ? null : ops.mapPaths(hud.mapRange) });
   else { hud.h.clearRect(0, 0, hud.hc.width, hud.hc.height); $('panel').style.display = 'none'; $('map').style.display = 'none'; }
   snd.update({ plane, view, combat, combatOn: !!plane, firing, paused: state !== 'fly' });
+  atc.render(state === 'fly' && !!plane && !plane.isVehicle && hudOn);
   $('toast').style.opacity = performance.now() < toastT ? 1 : 0;
   renderer.render(scene, camera);
   renderPip();
@@ -1009,6 +1179,8 @@ W.loadRunways().then(ok => {
   $('dataState').textContent = ok ? `${W.runways.length.toLocaleString()} runways at ${W.airports.size.toLocaleString()} airports loaded` : 'Offline runway data unavailable — using built-in airports';
   $('flyBtn').disabled = false; $('flyBtn').textContent = 'Fly';
   selectApt(W.airports.has(C.apt) ? C.apt : 'KSFO');
+  renderMissions(); airlineInfo();
 });
+renderMissions();
 resize();
 requestAnimationFrame(frame);
