@@ -261,6 +261,7 @@ const BUILTIN = [
   { id: 'b-sfo-taxi', name: 'Taxi practice at SFO', brief: 'Close the doors, push back, follow the green lights to the departure runway and stop at the hold line for your clearance.', ac: 'b738', dep: 'KSFO', start: 'gate', dest: '', pax: 0, cargo: 0, waypoints: [], tod: 14, windDir: 280, windSpd: 14, clouds: '2', vis: 60, timeLimit: 20, maxFpm: 0, endAt: 'runway', callsign: 'Skyline 52' },
   { id: 'b-hnl-ogg', name: 'Island hopper', brief: 'A King Air from Honolulu to Kahului on Maui with ten passengers, passing Molokai.', ac: 'kingair', dep: 'PHNL', start: 'gate', dest: 'PHOG', pax: 10, cargo: 200, waypoints: ['PHMK 8000'], tod: 16, windDir: 60, windSpd: 15, clouds: '2', vis: 90, timeLimit: 0, maxFpm: 500, endAt: 'park', callsign: 'Island 7' },
   { id: 'b-lhr-jfk', name: 'Transatlantic', brief: 'A 777-300ER from London Heathrow to New York JFK. Use the autopilot with NAV and time compression (.) in cruise.', ac: 'b77w', dep: 'EGLL', start: 'gate', dest: 'KJFK', pax: 340, cargo: 12000, waypoints: [], tod: 11, windDir: 250, windSpd: 10, clouds: '3', vis: 50, timeLimit: 0, maxFpm: 600, endAt: 'park', callsign: 'Skyline 1' },
+  { id: 'b-sfo-hnl', name: 'Dreamliner to Hawaii', brief: 'A 787-9 from San Francisco to Honolulu. Watch the baggage trains load the holds, then fly it with the head-up display (cockpit view, key 1).', ac: 'b789', dep: 'KSFO', start: 'gate', dest: 'PHNL', pax: 240, cargo: 9000, waypoints: [], tod: 8, windDir: 290, windSpd: 10, clouds: '1', vis: 80, timeLimit: 0, maxFpm: 600, endAt: 'park', callsign: 'United 1787' },
   { id: 'b-haf-pattern', name: 'Pattern work', brief: 'Take off from Half Moon Bay in the Skyhawk, fly a circuit and land back on the runway gently.', ac: 'c172', dep: 'KHAF', start: 'runway', dest: 'KHAF', pax: 0, cargo: 0, waypoints: [], tod: 10, windDir: 300, windSpd: 8, clouds: '1', vis: 80, timeLimit: 15, maxFpm: 400, endAt: 'land', callsign: 'Cessna 4KS' },
 ];
 let missions;
@@ -966,7 +967,7 @@ function syncModel(dt) {
       else tub.planes[0].set(_v.set(1, 0, 0), 1e9);   // nothing is inside all six planes → nothing clipped
     }
     if (cockpit.group.visible) { const cl = combat.radarOn ? combat.allContacts().filter(e => e.hostile || e.kind !== 'ground' || e === combat.sel).slice(0, 200).map(e => ({ pos: e.pos, vel: e.vel, kind: e.kind, hostile: !!e.hostile, ref: e, name: e.name })) : [];
-      cockpit.update(pl, { plane: pl, units: S.units, combat, combatOn: !!(isCombat() || pl.spec.mil), contacts: cl, radarRange: Math.round(combat.radarRange / 1852) }); }
+      cockpit.update(pl, { plane: pl, units: S.units, combat, combatOn: !!(isCombat() || pl.spec.mil), contacts: cl, radarRange: Math.round(combat.radarRange / 1852), ops: { callsign: ops.callsign, squawk: atc.sq, doors: ops.doors } }); }
   }
   P.gear.visible = pl.gearPos > 0.02; P.gear.scale.y = 0.25 + 0.75 * pl.gearPos;
   const flick = 0.85 + Math.random() * 0.3;

@@ -15,6 +15,7 @@ function rng(seed) { let h = 2166136261; for (const ch of String(seed)) h = Math
 
 const STYLE = {
   boeing: { panel: '#56616b', shell: '#bcb7ad', floor: '#3b3e42', glare: '#22252a', trim: '#4a525a', seat: '#2f3a48', lab: '#e8e8e8' },
+  b787: { panel: '#3a4047', shell: '#d2cec6', floor: '#2f3236', glare: '#1b1e22', trim: '#2c3137', seat: '#262a31', lab: '#eef1f4' },
   airbus: { panel: '#667789', shell: '#c3c8cb', floor: '#3c4046', glare: '#2a2e34', trim: '#56636f', seat: '#2b3646', lab: '#eef2f5' },
   biz: { panel: '#2d3035', shell: '#cfc6b6', floor: '#45403a', glare: '#1e2024', trim: '#3d4147', seat: '#d8ccb4', lab: '#e8e8e8' },
   ga: { panel: '#2a2c30', shell: '#9a9993', floor: '#3a3c3e', glare: '#1c1d20', trim: '#3a3d42', seat: '#4a4f58', lab: '#e2e2e2' },
@@ -54,6 +55,12 @@ const L = {
   b77w: ex => ({ style: 'boeing', ctl: 'yoke', yokeKind: 'boeing', ph: 0.52, pd: 0.9, drop: 0.2, ped: 'boeing3', glare: 'mcp', overhead: 'boeing', gearLever: 0.22,
     disp: [['pfd', ex - 0.13, -0.14, 0.2, 0.2, { style: 'boeing' }], ['nd', ex + 0.1, -0.14, 0.2, 0.2, { range: 40 }], ['eicas', 0, -0.14, 0.2, 0.2, { style: 'boeing' }], ['nd', -ex - 0.1, -0.14, 0.2, 0.2, { range: 40 }], ['pfd', -ex + 0.13, -0.14, 0.2, 0.2, { style: 'boeing' }], ['sd', 0, -0.38, 0.2, 0.2]],
     g: [['ai', -0.22, -0.33, 0.034]] }),
+  // 787: five 15-inch landscape screens, dual head-up displays, keypads and cursor controls instead of CDUs
+  b789: ex => ({ style: 'b787', ctl: 'yoke', yokeKind: 'boeing', ph: 0.56, pd: 0.9, drop: 0.2, ped: 'b787', glare: 'mcp', overhead: 'boeing', gearLever: 0.135, hud: 'dual', mood: true,
+    disp: [['split', ex - 0.11, -0.14, 0.3, 0.225, { parts: [['pfd', 0.6, { style: 'boeing' }], ['aux', 0.4]] }], ['nd', ex + 0.215, -0.14, 0.3, 0.225, { range: 40 }],
+      ['split', -ex - 0.215, -0.14, 0.3, 0.225, { parts: [['eicas', 0.55, { style: 'boeing' }], ['nd', 0.45, { range: 20 }]] }], ['split', -ex + 0.11, -0.14, 0.3, 0.225, { parts: [['aux', 0.4], ['pfd', 0.6, { style: 'boeing' }]] }],
+      ['split', 0, -0.4, 0.3, 0.225, { parts: [['ecl', 0.5], ['sd', 0.5]] }], ['pfd', -0.06, -0.075, 0.085, 0.085, { style: 'boeing' }]],
+    g: [] }),
   b744: ex => ({ style: 'boeing', ctl: 'yoke', yokeKind: 'boeing', ph: 0.52, pd: 0.9, drop: 0.2, ped: 'boeing', glare: 'mcp', overhead: 'boeing', gearLever: 0.22,
     disp: [['pfd', ex - 0.12, -0.14, 0.19, 0.19, { style: 'boeing' }], ['nd', ex + 0.1, -0.14, 0.19, 0.19, { range: 40 }], ['eicas', 0, -0.14, 0.19, 0.19, { style: 'boeing' }], ['nd', -ex - 0.1, -0.14, 0.19, 0.19, { range: 40 }], ['pfd', -ex + 0.12, -0.14, 0.19, 0.19, { style: 'boeing' }], ['sd', 0, -0.37, 0.19, 0.19]],
     g: [['ai', -0.22, -0.32, 0.034], ['alt', 0.22, -0.32, 0.03], ['asi', -0.3, -0.32, 0.03]] }),
@@ -212,6 +219,10 @@ export function buildCockpit(spec, _hud) {
   const gs = add(box(pw + 0.04, 0.05, gd), lam(st.glare), 0, glareY + 0.022, pz - gd / 2 + 0.07);
   void gs;
   add(new THREE.CylinderGeometry(0.03, 0.03, pw + 0.04, 10, 1).rotateZ(Math.PI / 2), lam(st.glare), 0, glareY + 0.0, pz + 0.07);
+  if (lay.mood) { // LED flood strip under the glareshield lip, washing the panel, and soft light lines along the side ledges
+    add(box(pw * 0.92, 0.006, 0.012), new THREE.MeshBasicMaterial({ color: '#ffe3b8' }), 0, glareY - 0.03, pz + 0.095);
+    const wash = add(new THREE.PlaneGeometry(pw * 0.95, 0.12), new THREE.MeshBasicMaterial({ color: '#ffd9a0', transparent: true, opacity: 0.07, depthWrite: false, blending: THREE.AdditiveBlending }), 0, -0.05, 0.006, 0, 0, 0, pg); wash.renderOrder = 2;
+  }
   // live screens and dials
   const displays = [];
   for (const [k, x, y, w, h, o] of (lay.disp || [])) {
@@ -247,6 +258,22 @@ export function buildCockpit(spec, _hud) {
     } else if (lay.hud === 'fold') {
       const c = add(new THREE.PlaneGeometry(0.13, 0.1), hm, ex, ey + 0.06, ez - 0.45, -0.05); c.renderOrder = 3;
       add(box(0.15, 0.02, 0.06), fm, ex, ey + 0.12, ez - 0.45);
+    } else if (lay.hud === 'dual') {
+      // airliner HUDs: a combiner glass folds down from the ceiling in front of each pilot, fed by a projector overhead
+      const dd = 0.34, hw = 0.21, hh = 0.155, fov = 2 * Math.atan(hh / 2 / dd) / D2R;
+      for (const sx of [ex, -ex]) {
+        const d = makeDisplay('hud', 512, Math.round(512 * hh / hw), { fov }); displays.push(d);
+        const cm = new THREE.MeshBasicMaterial({ map: d.tex, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide });
+        const cz = ez - dd, top = ey + hh / 2;
+        const tint = add(new THREE.PlaneGeometry(hw, hh), new THREE.MeshBasicMaterial({ color: '#7fa08a', transparent: true, opacity: 0.05, depthWrite: false, side: THREE.DoubleSide }), sx, ey, cz - 0.002); tint.renderOrder = 3;
+        const gl = add(new THREE.PlaneGeometry(hw, hh), cm, sx, ey, cz); gl.renderOrder = 4;
+        const fr = stdm('#202326', 0.5, 0.5);
+        add(box(hw + 0.02, 0.016, 0.02), fr, sx, top + 0.008, cz);
+        for (const s of [-1, 1]) add(box(0.01, hh, 0.012), fr, sx + s * (hw / 2 + 0.005), ey, cz);
+        add(box(0.025, Math.max(0.02, roofY - 0.04 - top), 0.025), fr, sx, (roofY - 0.04 + top) / 2, cz + 0.03);   // stow arm to the ceiling
+        add(box(0.14, 0.09, 0.24), stdm('#2a2d31', 0.6, 0.3), sx, roofY - 0.08, ez + 0.12);   // overhead projector unit
+        add(new THREE.CircleGeometry(0.03, 16), new THREE.MeshBasicMaterial({ color: '#1a3a28' }), sx, roofY - 0.08, ez + 0.0, 0, Math.PI, 0);
+      }
     } else if (lay.hud === 'k14') {
       add(box(0.11, 0.09, 0.2), stdm('#202124', 0.5, 0.5), 0, glareY + 0.07, pz + 0.0);
       const sd = makeDisplay('g:sight', 256, 256); displays.push(sd);
@@ -273,7 +300,7 @@ export function buildCockpit(spec, _hud) {
     add(box(w * 2.4, 0.03, 0.04), stdm(knob, 0.5, 0.1), 0, len, 0, 0, 0, 0, lv);
     levers.push(lv); return lv;
   };
-  if (['boeing', 'boeing3', 'airbus', 'jet', 'prop', 'c130', 'b52'].includes(lay.ped)) {
+  if (['boeing', 'boeing3', 'b787', 'airbus', 'jet', 'prop', 'c130', 'b52'].includes(lay.ped)) {
     const pedW = lay.ped === 'b52' ? 0.5 : lay.ped === 'prop' || lay.ped === 'jet' ? 0.26 : 0.34, top = glareY - ph - 0.05, depth = 0.85;
     add(box(pedW, top - floorY, depth), lam(st.trim), 0, (top + floorY) / 2, pz + depth / 2 + 0.05);
     const pt = switchPanelTex(Math.round(pedW * 1400), Math.round(depth * 1400), st, id + 'ped', lay.style === 'airbus' ? 'airbus' : 'boeing');
@@ -288,7 +315,23 @@ export function buildCockpit(spec, _hud) {
     // flap lever and speed brake
     lever(pedW * 0.38, top, pz + 0.45, '#e8e8e8', 0.09, 0.012); lever(-pedW * 0.38, top, pz + 0.25, '#e8e8e8', 0.1, 0.012);
     // CDUs / MCDUs on the forward pedestal
-    const ncdu = lay.ped === 'boeing3' ? 3 : (lay.ped === 'prop' ? 0 : 2);
+    const ncdu = lay.ped === 'boeing3' ? 3 : (lay.ped === 'prop' || lay.ped === 'b787' ? 0 : 2);
+    if (lay.ped === 'b787') {
+      // multifunction keypads forward, then a cursor control device (trackpad with palm rest) for each pilot
+      const kc = document.createElement('canvas'); kc.width = 256; kc.height = 200; const kx = kc.getContext('2d');
+      kx.fillStyle = '#2a2f35'; kx.fillRect(0, 0, 256, 200);
+      const keys = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ123456789.0/';
+      for (let i = 0; i < 48; i++) { const cx = 10 + (i % 8) * 30, cy = 50 + Math.floor(i / 8) * 24; kx.fillStyle = '#4a515a'; kx.fillRect(cx, cy, 26, 19); kx.fillStyle = '#e8eef3'; kx.font = '600 11px sans-serif'; kx.textAlign = 'center'; kx.fillText(keys[i % keys.length], cx + 13, cy + 14); }
+      kx.fillStyle = '#0d1a14'; kx.fillRect(10, 8, 236, 34); kx.fillStyle = '#5dff8a'; kx.font = '600 16px monospace'; kx.textAlign = 'left'; kx.fillText('KP  SCRATCHPAD', 18, 30);
+      const kt = new THREE.CanvasTexture(kc); kt.colorSpace = THREE.SRGBColorSpace;
+      for (const s of [-1, 1]) {
+        add(new THREE.PlaneGeometry(0.12, 0.094), new THREE.MeshLambertMaterial({ map: kt }), s * 0.085, top + 0.004, pz + 0.13, -Math.PI / 2 + 0.55);
+        const ccd = new THREE.Group(); ccd.position.set(s * (pedW / 2 - 0.06), top + 0.02, pz + 0.68); grp.add(ccd);
+        add(rnd(0.11, 0.04, 0.17, 0.02), stdm('#24282d', 0.7, 0.2), 0, 0, 0.03, 0, 0, 0, ccd);            // palm rest
+        add(new THREE.PlaneGeometry(0.07, 0.06), stdm('#0e1012', 0.25, 0.4), 0, 0.022, -0.035, -Math.PI / 2, 0, 0, ccd);   // touch pad
+        for (const k of [-1, 1]) add(box(0.025, 0.012, 0.018), lam('#55606b'), k * 0.022, 0.025, -0.08, 0, 0, 0, ccd);
+      }
+    }
     for (let i = 0; i < ncdu; i++) {
       const d = makeDisplay('cdu', 320, 260); displays.push(d);
       const x = ncdu === 3 ? (i - 1) * 0.11 : (i ? 1 : -1) * Math.min(0.09, pedW * 0.28);

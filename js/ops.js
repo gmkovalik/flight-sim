@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import * as W from './world.js';
 import { Airport, doorOf } from './airport.js';
+import { GroundService } from './groundsvc.js';
 
 const D2R = Math.PI / 180, KT = 0.514444, FT = 0.3048, NM = 1852;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -32,6 +33,7 @@ export class Ops {
   constructor(scene, fx) {
     this.scene = scene; this.fx = fx; this.apts = new Map(); this.loads = new Map();
     this.tug = this.makeTug(); scene.add(this.tug);
+    this.gsv = new GroundService(scene);
     this.reset();
   }
   toast(t, d = 4) { this.fx.toast(t, d); }
@@ -44,6 +46,7 @@ export class Ops {
       t: 0, holdT: 0, nav: [], navI: 0, autoT: 0, shutT: 0, ann: {}, takeoffT: 0, offBlockT: 0, panel: true, lastVel: new THREE.Vector3(), arrRw: null, wind: { dir: 270, spd: 0 }, everCleared: false, holdAsked: false, navT: null, landedT: 0, groundStart: false, tugT: 0, landApt: null, steerIn: 0 });
     this.stats = { comfort: 100, fpm: null, incursion: false, fuel0: 0, bridgeHit: false };
     this.tug.visible = false;
+    if (this.gsv) this.gsv.clear();
   }
 
   // ---------------- airport layouts ----------------
@@ -98,7 +101,7 @@ export class Ops {
   attach(pl, model, spec, o) {
     Object.assign(this, { plane: pl, model, spec, dep: o.dep, depRw: o.rw, depEnd: o.end, wind: o.wind || this.wind, groundStart: !!o.ground });
     this.door = doorOf(spec, model);
-    this.callsign = (o.mission && o.mission.callsign) || ('Skyline ' + (100 + Math.floor(Math.random() * 900)));
+    this.callsign = (o.mission && o.mission.callsign) || ((spec.airline || 'Skyline') + ' ' + (100 + Math.floor(Math.random() * 900)));
     this.lastVel.copy(pl.vel);
     if (this.atGate) {
       pl.engOff = true; pl.n1 = 0; pl.parking = true; pl.thr = 0; this.doors = true;
@@ -435,6 +438,8 @@ export class Ops {
     }
     if (this.doors && v > 1 && this.t > 3 && !this.ann.doorWarn) { this.ann.doorWarn = true; this.toast('Doors are open!', 3); this.stats.comfort -= 3; }
     if (!this.doors) this.ann.doorWarn = false;
+    // ramp service: cargo doors, loaders and baggage trains while the doors are open at a gate
+    this.gsv.update(dt, pl, this.spec, this.doors && pl.wow && v < 0.5 && ((this.atGate && !this.landed) || this.parked), this.parked);
     this.announce();
     this.objectives(dt);
     this.navUpdate();

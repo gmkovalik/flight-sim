@@ -137,13 +137,14 @@ export function glazing(spec) {
   if (spec.geo.canopy) out = { canopy: true };
   else if (win === 'airliner') {
     const sideP = 1.08, lo = ph => A(0.37 + 0.15 * (ph / sideP) ** 1.6), hi = ph => A(0.53 + 0.09 * (ph / sideP) ** 1.4);
-    const panes = [[0.035, 0.43], [0.47, 0.8], [0.84, sideP]].map(([a, b]) => P(a, b, lo, hi));
-    panes.push(P(0.66, sideP - 0.04, ph => hi(ph) + A(0.045), ph => hi(ph) + A(0.11)));
+    const d787 = f.deck === '787';   // two big panes a side, no eyebrow windows
+    const panes = (d787 ? [[0.035, 0.6], [0.65, sideP]] : [[0.035, 0.43], [0.47, 0.8], [0.84, sideP]]).map(([a, b]) => P(a, b, lo, hi));
+    if (!d787) panes.push(P(0.66, sideP - 0.04, ph => hi(ph) + A(0.045), ph => hi(ph) + A(0.11)));
     // design eye: the bottom of the windshield about 9° below the eye line (so the runway shows over the nose),
     // with at least 0.3 m of headroom under the crown
     const pe = fusPoint(spec, lo(0.5) + A(0.18), 0.9), wb = fusPoint(spec, lo(0.25), 0.25), crown = fusPoint(spec, tOfZ(spec, pe.z), 0).y;
     const ey = Math.min(wb.y + Math.tan(9 * D2R) * (pe.z - wb.z), crown - (spec.mtow > 150000 ? 0.45 : 0.3));
-    out = { panes, mask: [P(0, sideP + 0.05, ph => lo(ph) - A(0.02), ph => hi(ph) + A(0.02)), P(0.62, sideP, ph => hi(ph) + A(0.035), ph => hi(ph) + A(0.12))], maskCol: '#08090b', eye: [-Math.min(0.55, Math.abs(pe.x) * 0.4), ey, pe.z] };
+    out = { panes, mask: [P(0, sideP + 0.05, ph => lo(ph) - A(0.02), ph => hi(ph) + A(0.02))].concat(d787 ? [] : [P(0.62, sideP, ph => hi(ph) + A(0.035), ph => hi(ph) + A(0.12))]), maskCol: '#08090b', eye: [-Math.min(0.55, Math.abs(pe.x) * 0.4), ey, pe.z] };
   } else if (win === 'biz') {
     const sideP = 1.32, lo = ph => A(0.36 + 0.24 * (ph / sideP) ** 1.5), hi = ph => A(0.74 + 0.14 * (ph / sideP) ** 1.3);
     const panes = [P(0.03, 0.68, lo, hi), P(0.74, sideP, lo, hi)];
@@ -329,6 +330,31 @@ function paintKit(W, H, base) {
 
 const texCache = new Map();   // one set of textures per aircraft type (traffic reuses them instead of leaking a new set each)
 
+// Body-frame z of the airliner cargo doors (right side, low; the livery paints them at the same places), and their size.
+export function cargoDoors(spec) {
+  const g = spec.geo, f = g.fus, wg = g.wing, lam = wg.taper, L = f.L;
+  const cr = 2 * spec.S / (spec.span * (1 + lam)), yMac = (spec.span / 6) * (1 + 2 * lam) / (1 + lam), mac = (2 / 3) * cr * (1 + lam + lam * lam) / (1 + lam);
+  const zWing = -(yMac * Math.tan(wg.sweep * D2R) + 0.25 * mac) + cr * 0.4, wide = L > 50;
+  return { fwd: zWing - 0.11 * L, aft: zWing + 0.2 * L, wide, len: wide ? 2.7 : 1.3, h: 1.25, ph: Math.PI * 0.75 };
+}
+// a tail logo for the 'united' scheme: a globe of meridians and parallels on the fin (fin texture: u = height, v = chord)
+function finGlobe(x, W, H, vt) {
+  const h = vt.h, cr = vt.cr, ct = cr * vt.taper, tn = Math.tan(vt.sweep * D2R);
+  const ch = s => cr + (ct - cr) * s / h, le = s => s * tn;
+  const sc = h * 0.5, zc = le(sc) + ch(sc) * 0.52, r = Math.min(h * 0.27, ch(sc + h * 0.27) * 0.46);
+  const P = (s, z) => [s / h * W, (1 - (z - le(s)) / ch(s)) * H];   // fin metres → canvas
+  const path = (pts, close) => { x.beginPath(); pts.forEach((p, i) => { const [a, b] = P(p[0], p[1]); i ? x.lineTo(a, b) : x.moveTo(a, b); }); if (close) x.closePath(); };
+  const circ = (rs, rz, n = 72) => [...Array(n + 1)].map((_, i) => { const a = i / n * Math.PI * 2; return [sc + Math.cos(a) * rs, zc + Math.sin(a) * rz]; });
+  // disc, lit on one half
+  path(circ(r, r), true); x.fillStyle = '#2f6fd6'; x.fill();
+  path([...Array(37)].map((_, i) => { const a = -Math.PI / 2 + i / 36 * Math.PI; return [sc + Math.sin(a) * r, zc + Math.cos(a) * r]; }), true); x.fillStyle = '#4f8de6'; x.fill();
+  x.strokeStyle = '#eef4ff'; x.lineWidth = Math.max(2, W * 0.004);
+  for (const k of [-0.66, -0.33, 0, 0.33, 0.66]) { const s = sc + k * r, half = Math.sqrt(1 - k * k) * r; path([[s, zc - half], [s, zc + half]]); x.stroke(); }   // parallels
+  for (const k of [0.25, 0.6, 0.9]) { path(circ(r, r * k)); x.stroke(); }   // meridians
+  path([[sc - r, zc], [sc + r, zc]]); x.stroke();
+  path(circ(r, r)); x.lineWidth = Math.max(3, W * 0.006); x.stroke();
+}
+
 // fuselage livery. uv: u = 0 top, 0.25 right side, 0.5 belly, 0.75 left side; v = 0 tail → 1 nose
 function livery(spec) {
   const key = 'liv:' + spec.id;
@@ -352,7 +378,17 @@ function livery(spec) {
   const stringers = (us, a = 0.06, d = 35) => { for (const u of us) { K.seam(U(u), 0, U(u), H, a, d, lwV); K.rivets(U(u) + lwV * 3, 0, U(u) + lwV * 3, H, mV(0.05), a * 0.8); } };
 
   K.mottle(rnd, spec.mil ? 70 : 30, spec.mil ? 0.035 : 0.012);
-  if (c.belly && c.belly !== c.body) { x.fillStyle = c.belly; x.fillRect(U(0.37), 0, U(0.26), H); }
+  const united = c.scheme === 'united';
+  if (united) {
+    // blue belly: its edge runs along the lower body, dips to the chin at the nose and sweeps up into the tail
+    const ub = v => v > 0.9 ? 0.355 + 0.145 * smooth01((v - 0.9) / 0.1) ** 0.8 : v < 0.22 ? 0.355 - 0.075 * smooth01((0.22 - v) / 0.22) : 0.355;
+    x.fillStyle = c.belly;
+    for (const side of [1, -1]) {
+      x.beginPath();
+      for (let i = 0; i <= 200; i++) { const v = i / 200, u = side > 0 ? ub(v) : 1 - ub(v); i ? x.lineTo(U(u), V(v)) : x.moveTo(U(u), V(v)); }
+      x.lineTo(U(0.5), V(1)); x.lineTo(U(0.5), V(0)); x.closePath(); x.fill();
+    }
+  } else if (c.belly && c.belly !== c.body) { x.fillStyle = c.belly; x.fillRect(U(0.37), 0, U(0.26), H); }
 
   if (win === 'airliner') {
     // where the wing root sits along the body (same formula as buildAircraft)
@@ -363,14 +399,16 @@ function livery(spec) {
     const doors = wide ? [vL1, (vL1 + vWing) / 2 + 0.03, vWing - 0.07, (vWing - 0.07 + vRear) / 2, vRear] : [vL1, vRear];
     const exits = wide ? [] : [vWing + 0.5 / L, vWing - 0.5 / L];   // narrow-body over-wing exits
     // cheat line under the windows, and the belly paint edge
-    x.fillStyle = c.accent;
-    for (const u of [0.262, 0.708]) x.fillRect(U(u), V(0.93), U(0.03), V(0.06) - V(0.93));
-    x.fillStyle = 'rgba(255,255,255,0.9)';
-    for (const u of [0.259, 0.738]) x.fillRect(U(u), V(0.93), U(0.003), V(0.06) - V(0.93));
-    // passenger windows with a light surround, set into the skin
+    if (!united) {
+      x.fillStyle = c.accent;
+      for (const u of [0.262, 0.708]) x.fillRect(U(u), V(0.93), U(0.03), V(0.06) - V(0.93));
+      x.fillStyle = 'rgba(255,255,255,0.9)';
+      for (const u of [0.259, 0.738]) x.fillRect(U(u), V(0.93), U(0.003), V(0.06) - V(0.93));
+    }
+    // passenger windows with a light surround, set into the skin (the 787's are much taller)
     const rows = f.decks === 2 ? [0.225, 0.155] : [0.222];
     const vEnd = vL1 - 1.1 / L, vStart = vRear + 1.2 / L, span = vEnd - vStart, n = Math.floor(L * span / 0.53);
-    const ww = mV(0.25), wh = mU(0.36);
+    const ww = mV(f.bigWin ? 0.28 : 0.25), wh = mU(f.bigWin ? 0.47 : 0.36);
     for (const r of rows) for (const side of [r, 1 - r]) for (let i = 0; i <= n; i++) {
       const v = vStart + span * i / n;
       if (doors.some(d => Math.abs(v - d) < 0.75 / L) || exits.some(d => Math.abs(v - d) < 0.35 / L)) continue;
@@ -411,8 +449,13 @@ function livery(spec) {
     K.box(U(0.5) - mU(0.45), V(1 - f.nose - 0.01), mU(0.9), mV(2.6), 4, 0.25, 80, 2);
     K.box(U(0.5) - mU(1.1), V(vWing + 0.03), mU(2.2), mV(3.2), 6, 0.2, 70, 2);
     // airline titles and registration (fictional operator)
-    x.fillStyle = c.accent; x.font = `800 ${Math.round(mU(0.55))}px Barlow, "IBM Plex Sans", sans-serif`;
-    for (const u of [0.175, 0.825]) { x.save(); x.translate(U(u), V(vL1 - 0.12)); x.rotate(u < 0.5 ? -Math.PI / 2 : Math.PI / 2); x.scale(mV(1) / mU(1), 1); x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('SKYLINE', 0, 0); x.restore(); }
+    x.fillStyle = c.titleCol || c.accent; x.font = united ? `600 ${Math.round(mU(0.95))}px "Barlow", "IBM Plex Sans", sans-serif` : `800 ${Math.round(mU(0.55))}px Barlow, "IBM Plex Sans", sans-serif`;
+    for (const u of [0.175, 0.825]) {
+      x.save(); x.translate(U(united ? (u < 0.5 ? 0.165 : 0.835) : u), V(vL1 - (united ? 0.15 : 0.12))); x.rotate(u < 0.5 ? -Math.PI / 2 : Math.PI / 2); x.scale(mV(1) / mU(1), 1);
+      x.textAlign = 'center'; x.textBaseline = 'middle';
+      if (united) { x.letterSpacing = Math.round(mU(0.22)) + 'px'; }
+      x.fillText(c.titles || 'SKYLINE', 0, 0); x.restore();
+    }
     x.fillStyle = '#2b3440'; x.font = `700 ${Math.round(mU(0.34))}px Barlow, sans-serif`;
     const reg = 'N' + (spec.id.replace(/[^0-9]/g, '') || '1') + 'FS';
     for (const u of [0.31, 0.69]) { x.save(); x.translate(U(u), V(0.09)); x.rotate(u < 0.5 ? -Math.PI / 2 : Math.PI / 2); x.scale(mV(1) / mU(1), 1); x.textAlign = 'center'; x.fillText(reg, 0, 0); x.restore(); }
@@ -542,6 +585,7 @@ function surfaceTex(spec, base, kind, spanM) {
     x.fillStyle = 'rgba(30,30,30,0.6)'; x.font = '700 22px "IBM Plex Mono", monospace';
     x.save(); x.translate(X(0.35), Y(0.45)); x.rotate(-Math.PI / 2); x.textAlign = 'center'; x.fillText('AF ' + String(80 + Math.floor(rnd() * 19)) + '-' + String(100 + Math.floor(rnd() * 899)), 0, 0); x.restore();
   }
+  if (fin && spec.geo.col.scheme === 'united') finGlobe(x, W, H, spec.geo.vt);
   // trailing-edge grime streaks
   for (let i = 0; i < 30; i++) { const px = rnd() * W; x.fillStyle = `rgba(40,38,35,${0.02 + rnd() * 0.04})`; x.fillRect(px, Y(1), 2 + rnd() * 6, Y(hinge) - Y(1)); }
   const T = K.done();
@@ -613,7 +657,7 @@ export function buildAircraft(spec, opts = {}) {
   const darkM = std('#22262a', 0.6, 0.3), metalM = std('#7d7f82', 0.35, 0.8), tireM = std('#141414', 0.9, 0);
   const chromeM = std('#cfd3d8', 0.18, 1.0), titanM = std('#3b3f45', 0.35, 0.85), lipM = std('#d9dde2', 0.22, 0.9), hubM = std('#9a9ea4', 0.3, 0.8);
   const nacM = skin.clone(); nacM.side = THREE.DoubleSide;
-  if (!opts.enemy && g.eng.kind !== 'int') { const T = nacelleTex(spec, skinCol); nacM.map = T.map; nacM.bumpMap = T.bump; nacM.bumpScale = 1; nacM.color.set(0xffffff); }
+  if (!opts.enemy && g.eng.kind !== 'int') { const T = nacelleTex(spec, col.nacelle || skinCol); nacM.map = T.map; nacM.bumpMap = T.bump; nacM.bumpScale = 1; nacM.color.set(0xffffff); }
   const ductM = new THREE.MeshStandardMaterial({ color: '#2a2e33', roughness: 0.6, metalness: 0.4, side: THREE.DoubleSide });
   const parts = { props: [], fans: [], surf: {}, flaps: [], gear: null, ab: [], lights: [], stores: [], spoilers: [], mats: [] };
   const airliner = f.win === 'airliner', bizjet = f.win === 'biz';
@@ -671,10 +715,19 @@ export function buildAircraft(spec, opts = {}) {
   const lam = w.taper, cr = 2 * spec.S / (spec.span * (1 + lam)), ct = cr * lam, semi = spec.span / 2;
   const yMac = (spec.span / 6) * (1 + 2 * lam) / (1 + lam), mac = (2 / 3) * cr * (1 + lam + lam * lam) / (1 + lam);
   const rootLE = -(yMac * Math.tan(w.sweep * D2R) + 0.25 * mac);
-  const wingG = both(panel(cr, ct, semi, w.sweep, w.dih, w.th));
+  // raked wingtips (777, 787): the outer few metres swept back harder; flex: the wing bends up toward the tip
+  const rk = w.raked ? semi * 0.075 : 0, semiB = semi - rk, rkSw = Math.min(68, w.sweep + 24), tipC = ct * 0.3;
+  const flex = w.flex || 0, flexY = s => flex * (Math.abs(s) / semi) ** 2;
+  const leLin = s => rootLE + s * Math.tan(w.sweep * D2R), chLin = s => cr + (ct - cr) * s / semi;
+  const leAt = s => s <= semiB ? leLin(s) : leLin(semiB) + (s - semiB) * Math.tan(rkSw * D2R);
+  const chordAt = s => s <= semiB ? chLin(s) : chLin(semiB) + (tipC - chLin(semiB)) * (s - semiB) / rk;
+  const wyAt = s => w.y + s * Math.tan(w.dih * D2R) + flexY(s);
+  let wingG = panel(cr, rk ? chLin(semiB) : ct, semiB, w.sweep, w.dih, w.th);
+  if (rk) wingG = mergeGeometries([wingG, panel(chLin(semiB), tipC, rk, rkSw, w.dih, w.th * 0.9).translate(semiB, semiB * Math.tan(w.dih * D2R), semiB * Math.tan(w.sweep * D2R))]);
+  wingG = both(wingG);
+  if (flex) { const p = wingG.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + flexY(p.getX(i))); wingG.computeVertexNormals(); }
   const wingM = surfM('wing', skinCol, semi);
   const wing = new THREE.Mesh(wingG, wingM); wing.position.set(0, w.y, rootLE); root.add(wing);
-  const leAt = s => rootLE + s * Math.tan(w.sweep * D2R), chordAt = s => cr + (ct - cr) * s / semi, wyAt = s => w.y + s * Math.tan(w.dih * D2R);
   if (w.winglet) {
     const wl = panel(ct * 0.9, ct * 0.35, w.winglet, 38, 0, 0.08); wl.rotateZ(Math.PI / 2 - 0.2);
     const r = new THREE.Mesh(wl, tailM); r.position.set(semi - 0.05, wyAt(semi), leAt(semi)); root.add(r);
@@ -721,12 +774,18 @@ export function buildAircraft(spec, opts = {}) {
     const xh = 1 - frac, chd = dep / frac;
     const t0 = Math.max(0.01, 1.08 * 5 * thk * chd * (0.2969 * Math.sqrt(xh) - 0.126 * xh - 0.3516 * xh * xh + 0.2843 * xh ** 3 - 0.1036 * xh ** 4)), hw = len / 2;
     const uvr = side > 0 ? [x0 / uS, x1 / uS, 1 - frac, 1] : [x1 / uS, x0 / uS, 1 - frac, 1];
-    const mesh = new THREE.Mesh(wedgeGeo(len, t0, dep, uvr), dsMat(m)); grp.add(mesh); root.add(grp); void hw;
+    const wg = wedgeGeo(len, t0, dep, uvr);
+    if (flex && yfn === wy) { // follow the wing's upward bend along the hinge line
+      const p = wg.attributes.position, mid = flexY((x0 + x1) / 2);
+      for (let i = 0; i < p.count; i++) { const f = p.getX(i) / len, s = side > 0 ? x0 + (x1 - x0) * f : x1 - (x1 - x0) * f; p.setY(i, p.getY(i) + flexY(s) - mid); }
+      wg.computeVertexNormals();
+    }
+    const mesh = new THREE.Mesh(wg, dsMat(m)); grp.add(mesh); root.add(grp); void hw;
     return mesh;
   };
-  const wy = s => wyAt(s);
-  parts.surf.ailR = hinge(semi * 0.62, semi * 0.95, 0.24, wy, leAt, chordAt, wingM, 1);
-  parts.surf.ailL = hinge(semi * 0.62, semi * 0.95, 0.24, wy, leAt, chordAt, wingM, -1);
+  const wy = s => wyAt(s), ailOut = Math.min(semi * 0.95, semiB - 0.3);
+  parts.surf.ailR = hinge(semi * 0.62, ailOut, 0.24, wy, leAt, chordAt, wingM, 1);
+  parts.surf.ailL = hinge(semi * 0.62, ailOut, 0.24, wy, leAt, chordAt, wingM, -1);
   if (spec.aero.flapCL > 0) {
     const fx0 = Math.max(R * sx + 0.1, semi * 0.08);
     parts.flaps.push(hinge(fx0, semi * 0.6, 0.28, wy, leAt, chordAt, wingM, 1), hinge(fx0, semi * 0.6, 0.28, wy, leAt, chordAt, wingM, -1));

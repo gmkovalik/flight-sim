@@ -599,7 +599,8 @@ export class Airport {
     for (const s of cand) {
       if (this.parked.length >= max) break;
       if ([...exclude, ...this.parked.map(p => p.stand)].some(o => o && Math.hypot(o.x - s.x, o.z - s.z) < 70)) continue;
-      const spec = pool[Math.floor(Math.random() * pool.length)], m = buildAircraft(spec), g = spec.geo.gear;
+      const big = s.space > 64 && Math.random() < 0.4 ? AIRCRAFT.find(a => a.id === 'b789') : null;
+      const spec = big || pool[Math.floor(Math.random() * pool.length)], m = buildAircraft(spec), g = spec.geo.gear;
       const px = s.x + s.fx * g.noseZ, pz = s.z + s.fz * g.noseZ, py = this.elev + g.h + 0.02;
       m.root.position.set(px, py, pz); m.root.rotation.set(0, -s.hdg, 0);
       for (const l of m.parts.lights) { l.sprite.material.opacity = 0; l.mesh.visible = false; }

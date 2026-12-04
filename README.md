@@ -70,6 +70,14 @@ parking brake and open the doors. The result screen scores the landing, the pass
 | Shift+P | Autopilot NAV (flight plan, then the approach) |
 | . | Boarding time ×10 / ×60, or time ×2 / ×4 in cruise with the autopilot on |
 
+**Boeing 787-9 Dreamliner:** in a United-style livery: blue belly, engines and tail with a globe, raked wingtips
+that flex upward, serrated engine nacelles and the 787's large windows. Its flight deck has five large landscape
+screens (PFD with a flight-info strip, navigation display, EICAS, an electronic checklist and systems page), a
+standby instrument, keypads and cursor controls on the pedestal, and a head-up display for each pilot that lines
+up with the outside view. While an airliner boards or unloads at a gate, its cargo doors open, belt loaders (and a
+container loader on wide-bodies) drive up, and baggage trains loop around the aircraft, stopping at the loaders
+while bags ride up the belt. The *Dreamliner to Hawaii* mission (SFO to Honolulu) shows all of it.
+
 **Mission designer:** *My missions* lets you build your own: aircraft, departure airport and start (gate, runway,
 final, in the air), destination, passengers and cargo, waypoints, the end condition (park at a gate, land, reach
 the runway), time of day, weather, wind, a time limit and a callsign. Missions are saved in the browser and can be

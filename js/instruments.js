@@ -383,6 +383,108 @@ const PAGES = {
     if (!afcs) { c.fillStyle = ap.on ? '#3dff7a' : '#555'; c.font = fs(Math.round(H_ * 0.12), 700); c.textAlign = 'right'; c.textBaseline = 'bottom'; c.fillText(airbus ? 'AP1' : 'CMD A', W_ - 8, H_ - 4); }
   },
   fcu(c, W_, H_, s) { PAGES.mcp(c, W_, H_, s, { style: 'fcu' }); },
+  // a wide screen showing several pages side by side (787 landscape displays): o.parts = [[kind, width fraction, opts], ...]
+  split(c, W_, H_, s, o) {
+    let x0 = 0;
+    for (const [k, f, po] of o.parts || []) {
+      const w = Math.round(W_ * f);
+      c.save(); c.translate(x0, 0); c.beginPath(); c.rect(0, 0, w, H_); c.clip(); (PAGES[k] || (() => {}))(c, w, H_, s, po || {}); c.restore();
+      if (x0) { c.fillStyle = '#3a4048'; c.fillRect(x0 - 1, 0, 2, H_); }
+      x0 += w;
+    }
+  },
+  // 787 auxiliary display: flight information strip over a short-range map
+  aux(c, W_, H_, s) {
+    const v = vals(s), pl = v.pl; c.fillStyle = '#000'; c.fillRect(0, 0, W_, H_);
+    const hh = H_ * 0.3, o = s.ops || {};
+    const row = (lab, val, y, col = WHT) => { c.font = fm(13, 600); c.textAlign = 'left'; c.fillStyle = CYAN; c.fillText(lab, 8, y); c.textAlign = 'right'; c.fillStyle = col; c.fillText(val, W_ - 8, y); };
+    c.textBaseline = 'middle';
+    row('FLT', (o.callsign || pl.spec.airline || 'FS').toUpperCase().replace(/\s+/g, '').slice(0, 9), hh * 0.15, MAG);
+    row('UTC', new Date().toISOString().slice(11, 19), hh * 0.37);
+    row('XPDR', o.squawk || '2000', hh * 0.59, GRN);
+    row('GW', Math.round((v.sp.empty + v.fuel + (pl.payload || 0)) / 1000) + ' T', hh * 0.81);
+    c.fillStyle = '#3a4048'; c.fillRect(0, hh, W_, 2);
+    c.save(); c.translate(0, hh + 2); c.beginPath(); c.rect(0, 0, W_, H_ - hh - 2); c.clip(); PAGES.nd(c, W_, H_ - hh - 2, s, { range: 10 }); c.restore();
+  },
+  // electronic checklist (787 lower display)
+  ecl(c, W_, H_, s) {
+    const v = vals(s), pl = v.pl; c.fillStyle = '#05070a'; c.fillRect(0, 0, W_, H_);
+    const air = pl.agl > 30 && !pl.wow, phase = !air ? (pl.engOff ? 'BEFORE START' : pl.ias < 20 ? 'BEFORE TAXI' : 'BEFORE TAKEOFF') : v.alt > 10000 / 1 && v.vs > -500 ? 'CRUISE' : v.gear > 0.5 ? 'LANDING' : 'DESCENT';
+    const items = {
+      'BEFORE START': [['Doors', !(s.ops && s.ops.doors)], ['Parking brake', !!pl.parking], ['Fuel', true], ['Beacon', true]],
+      'BEFORE TAXI': [['Flaps', pl.flapIdx > 0], ['Engines', !pl.engOff], ['Flight controls', true]],
+      'BEFORE TAKEOFF': [['Flaps', pl.flapIdx > 0], ['Transponder', true], ['Autobrake', true]],
+      CRUISE: [['Autopilot', !!v.ap.on], ['Altimeters', true], ['Fuel', v.fuelFrac > 0.1]],
+      DESCENT: [['Autobrake', true], ['Landing data', true], ['Approach briefing', true]],
+      LANDING: [['Speedbrake', true], ['Landing gear', v.gear > 0.99], ['Flaps', pl.flapIdx >= 4]],
+    }[phase];
+    c.fillStyle = '#1b2c48'; c.fillRect(0, 0, W_, 34); c.fillStyle = WHT; c.font = fs(17, 700); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(phase, W_ / 2, 17);
+    items.forEach(([t, ok], i) => {
+      const y = 62 + i * 38;
+      c.strokeStyle = ok ? GRN : WHT; c.lineWidth = 2; c.strokeRect(14, y - 11, 22, 22);
+      if (ok) { c.beginPath(); c.moveTo(18, y); c.lineTo(24, y + 7); c.lineTo(33, y - 7); c.stroke(); }
+      c.fillStyle = ok ? GRN : WHT; c.font = fs(17, 600); c.textAlign = 'left'; c.fillText(t, 46, y);
+    });
+    const done = items.every(i => i[1]);
+    c.fillStyle = done ? GRN : AMB; c.font = fs(16, 700); c.textAlign = 'center'; c.fillText(done ? '▸ CHECKLIST COMPLETE' : '▸ CHECKLIST INCOMPLETE', W_ / 2, H_ - 22);
+  },
+  // head-up display symbology for a combiner glass (transparent canvas, drawn in green); o.fov = vertical field in degrees
+  hud(c, W_, H_, s, o) {
+    const v = vals(s), pl = v.pl, ppd = H_ / (o.fov || 25), cx = W_ / 2, cy = H_ / 2, G = '#6dff9a';
+    c.clearRect(0, 0, W_, H_);
+    c.strokeStyle = G; c.fillStyle = G; c.lineWidth = 2; c.shadowColor = 'rgba(80,255,140,0.8)'; c.shadowBlur = 4;
+    c.font = fm(14, 600); c.textBaseline = 'middle';
+    // pitch ladder (conformal: one degree on the glass covers one degree of the view)
+    c.save(); c.translate(cx, cy); c.rotate(-v.bank * D2R);
+    for (let a = -30; a <= 30; a += 5) {
+      const y = (v.pitch - a) * ppd; if (Math.abs(y) > H_ * 0.62) continue;
+      if (a === 0) { c.beginPath(); c.moveTo(-W_, y); c.lineTo(-W_ * 0.06, y); c.moveTo(W_ * 0.06, y); c.lineTo(W_, y); c.stroke(); continue; }
+      const hw = W_ * 0.15, gap = W_ * 0.05; if (a < 0) c.setLineDash([8, 6]);
+      c.beginPath(); c.moveTo(-hw, y); c.lineTo(-gap, y); c.moveTo(gap, y); c.lineTo(hw, y); c.stroke(); c.setLineDash([]);
+      c.beginPath(); c.moveTo(-hw, y); c.lineTo(-hw, y + (a > 0 ? 8 : -8)); c.moveTo(hw, y); c.lineTo(hw, y + (a > 0 ? 8 : -8)); c.stroke();
+      c.textAlign = 'right'; c.fillText(Math.abs(a), -hw - 6, y); c.textAlign = 'left'; c.fillText(Math.abs(a), hw + 6, y);
+    }
+    c.restore();
+    // bank scale and pointer
+    c.save(); c.translate(cx, cy); const br = H_ * 0.42;
+    for (const a of [-30, -20, -10, 0, 10, 20, 30]) { const t = (a + 90) * D2R; c.beginPath(); c.moveTo(-Math.cos(t) * br, Math.sin(t) * br); c.lineTo(-Math.cos(t) * (br + (a % 30 ? 7 : 12)), Math.sin(t) * (br + (a % 30 ? 7 : 12))); c.stroke(); }
+    c.rotate(-v.bank * D2R); c.beginPath(); c.moveTo(0, br - 2); c.lineTo(-6, br - 12); c.lineTo(6, br - 12); c.closePath(); c.stroke(); c.restore();
+    // boresight and flight path vector
+    c.beginPath(); c.moveTo(cx - 10, cy); c.lineTo(cx - 4, cy); c.moveTo(cx + 4, cy); c.lineTo(cx + 10, cy); c.moveTo(cx, cy - 4); c.lineTo(cx, cy - 9); c.stroke();
+    const gs = Math.hypot(pl.vel.x, pl.vel.z), fpa = gs > 5 ? Math.atan2(pl.vel.y, gs) / D2R : v.pitch;
+    const drift = gs > 5 ? ((v.trk - v.hdg + 540) % 360) - 180 : 0;
+    const fx = clamp(cx + drift * ppd, W_ * 0.15, W_ * 0.85), fy = clamp(cy - (fpa - v.pitch) * ppd, H_ * 0.15, H_ * 0.85);
+    c.beginPath(); c.arc(fx, fy, 8, 0, 7); c.moveTo(fx - 8, fy); c.lineTo(fx - 22, fy); c.moveTo(fx + 8, fy); c.lineTo(fx + 22, fy); c.moveTo(fx, fy - 8); c.lineTo(fx, fy - 16); c.stroke();
+    // speed and altitude boxes with trend tapes
+    const tapeH = H_ * 0.5, t0 = cy - tapeH / 2;
+    const vtape = (x, val, step, left) => {
+      c.save(); c.beginPath(); c.rect(x - 40, t0, 80, tapeH); c.clip(); c.textAlign = left ? 'right' : 'left';
+      const pu = tapeH / (step * 6);
+      for (let k = Math.floor((val - step * 3) / step) * step; k <= val + step * 3; k += step) { const y = cy - (k - val) * pu; c.beginPath(); c.moveTo(x, y); c.lineTo(x + (left ? -8 : 8), y); c.stroke(); if (k >= 0) c.fillText(Math.round(k), x + (left ? -12 : 12), y); }
+      c.restore();
+    };
+    vtape(W_ * 0.2, v.ias, 10, true); vtape(W_ * 0.8, v.alt, 100, false);
+    c.font = fm(17, 700);
+    c.textAlign = 'center'; c.strokeRect(W_ * 0.2 - 56, cy - 13, 50, 26); c.fillText(Math.max(0, Math.round(v.ias)), W_ * 0.2 - 31, cy + 1);
+    c.strokeRect(W_ * 0.8 + 6, cy - 13, 64, 26); c.fillText(Math.round(v.alt / 10) * 10, W_ * 0.8 + 38, cy + 1);
+    c.font = fm(13, 600);
+    if (v.ap.at && v.ap.spd != null) c.fillText(Math.round(v.ap.spd / KT), W_ * 0.2 - 31, t0 - 12);
+    if (v.ap.on && v.ap.alt != null) c.fillText(Math.round(v.ap.alt / FT), W_ * 0.8 + 38, t0 - 12);
+    c.fillText(v.mach >= 0.4 ? 'M .' + pad(v.mach * 1000, 3) : 'GS ' + Math.round(v.gs), W_ * 0.2 - 31, t0 + tapeH + 14);
+    c.fillText((v.vs >= 0 ? '+' : '') + Math.round(v.vs / 10) * 10, W_ * 0.8 + 38, t0 + tapeH + 14);
+    // heading scale along the bottom
+    const hy = H_ * 0.9, hp = W_ * 0.012;
+    c.save(); c.beginPath(); c.rect(W_ * 0.3, hy - 20, W_ * 0.4, 36); c.clip(); c.textAlign = 'center';
+    for (let a = Math.floor(v.hdg / 5) * 5 - 20; a <= v.hdg + 20; a += 5) { const x = cx + (a - v.hdg) * hp * 2; c.beginPath(); c.moveTo(x, hy - 14); c.lineTo(x, hy - (a % 10 ? 8 : 4)); c.stroke(); if (a % 10 === 0) c.fillText(pad(wrap360(a) / 10, 2), x, hy + 6); }
+    c.restore(); c.beginPath(); c.moveTo(cx, hy - 18); c.lineTo(cx - 5, hy - 26); c.lineTo(cx + 5, hy - 26); c.closePath(); c.stroke();
+    // modes, radio altitude, flare cue
+    c.textAlign = 'center'; c.font = fm(13, 600);
+    c.fillText([v.ap.at ? 'SPD' : '', v.ap.on ? (v.ap.nav ? 'LNAV' : 'HDG SEL') : '', v.ap.on ? 'ALT' : ''].filter(Boolean).join('   ') || 'FD', cx, H_ * 0.06);
+    if (v.ap.on) c.fillText('A/P', cx, H_ * 0.12);
+    if (v.agl < 2500 / 3.28) { const ra = Math.round(v.agl / FT); c.font = fm(18, 700); c.fillText(ra, cx, cy + H_ * 0.3); if (ra < 50 && !pl.wow) { c.fillText('FLARE', cx, cy + H_ * 0.37); } }
+    if (v.gear > 0.99 && !pl.wow) { c.font = fm(12, 600); c.textAlign = 'left'; c.fillText('FLAPS ' + v.flap, 8, H_ - 12); }
+    c.shadowBlur = 0;
+  },
   // B-52 centre panel: the vertical engine instrument stack, 8 columns of round dials.
   engstack(c, W_, H_, s) {
     const v = vals(s); c.fillStyle = '#2f3438'; c.fillRect(0, 0, W_, H_);
