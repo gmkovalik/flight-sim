@@ -192,6 +192,8 @@ export class Combat {
     this.ammo = { gun: w && w.gun ? w.gun.rounds : 0, ir: 0, radar: 0, agm: 0, bomb: w && w.bombs ? Math.round(w.bombs.n * loadout) : 0, flares: plane.spec.flares || 0 };
     if (w) for (const m of w.missiles) this.ammo[m.t] += Math.round(m.n * Math.max(loadout, m.n ? 1 / m.n : 0));
     this.wpn = this.ammo.ir ? 'ir' : this.ammo.radar ? 'radar' : this.ammo.agm ? 'agm' : 'ir';
+    this.full = { ...this.ammo }; this.lockAnyAngle = false; this.lockRange = null; this.sensor = null; this.autoWpn = true; this.navalAI = null;
+    this.wpnNames = {}; if (w) for (const m of w.missiles) this.wpnNames[m.t] = m.name;
     this.storesShown = plane.model.parts.stores.slice();
     // hide stores beyond loadout
     const want = { ir: this.ammo.ir, radar: this.ammo.radar, agm: this.ammo.agm, bomb: this.ammo.bomb };
@@ -340,6 +342,17 @@ export class Combat {
     }
     return n;
   }
+  // A single heavy round (tank gun, naval gun): ballistic, explodes on impact when it carries high explosive.
+  fireShell(origin, dir, baseVel, gun, owner) {
+    const d = dir.clone(), sp = gun.spread || 0;
+    d.x += (Math.random() - 0.5) * sp * 2; d.y += (Math.random() - 0.5) * sp * 2; d.z += (Math.random() - 0.5) * sp * 2; d.normalize();
+    this.bullets.push({ p: origin.clone(), v: d.clone().multiplyScalar(gun.vel).add(baseVel), life: 0, owner, dmg: gun.dmg, tr: true, he: gun.he || 0, max: 60, shell: true });
+    const s = Math.min(2.5, 0.6 + (gun.he || 0.3));
+    this.fire.emit(origin, baseVel, 0.12, 6 * s, 2 * s, [1, 0.9, 0.6, 1], [1, 0.5, 0.1, 0], 0);
+    const v = new THREE.Vector3();
+    for (let i = 0; i < 8; i++) { v.copy(d).multiplyScalar(4 + Math.random() * 10).add(new THREE.Vector3((Math.random() - 0.5) * 3, Math.random() * 2, (Math.random() - 0.5) * 3)); this.smoke.emit(origin, v, 2.5 + Math.random() * 2, 1.5 * s, 7 * s, [0.75, 0.73, 0.7, 0.55], [0.8, 0.8, 0.8, 0], 1.2, 0.4); }
+    this.fx.sound(owner === 'player' ? 'boom' : 'gunfar', origin, owner === 'player' ? 0.35 * s : 1);
+  }
   playerGun(dt) {
     const pl = this.player, w = pl.spec.weapons;
     if (!w || !w.gun || this.ammo.gun <= 0) return false;
@@ -410,16 +423,16 @@ export class Combat {
   // ---- sensors: everything you can track and shoot. Bandits and mission targets (hostile), and also air traffic,
   // ships, road vehicles and trains (neutral). Each neutral source gets a stable Contact wrapper.
   lookDir() { return (this.look || new THREE.Vector3(0, 0, -1).applyQuaternion(this.player.q)).clone().normalize(); }
-  allContacts() { return this.enemies.filter(e => e.alive).map(e => (e.hostile = true, e)).concat(this.neutral); }
+  allContacts() { const l = this.enemies.filter(e => e.alive).map(e => (e.hostile = true, e)).concat(this.neutral); return this.sensor ? l.filter(e => this.sensor.includes(e.kind)) : l; }
   refreshContacts() {
-    const pl = this.player, seen = new Set(), out = [], R = this.radarRange;
+    const pl = this.player, seen = new Set(), out = [], R = this.radarRange, sen = this.sensor;
     const get = (src, make) => { let c = this.cmap.get(src); if (!c) { c = make(); this.cmap.set(src, c); } seen.add(src); if (c.alive) out.push(c); return c; };
-    for (const t of W.allTraffic()) if (!t.dead && t.pos.distanceTo(pl.pos) < R) get(t, () => new Contact(this, 'air', (t.spec && t.spec.name) || 'Aircraft', t.model ? Math.max(8, t.model.radius * 0.6) : 15, 60,
+    if (!sen || sen.includes('air')) for (const t of W.allTraffic()) if (!t.dead && t.pos.distanceTo(pl.pos) < R) get(t, () => new Contact(this, 'air', (t.spec && t.spec.name) || 'Aircraft', t.model ? Math.max(8, t.model.radius * 0.6) : 15, 60,
       c => c.pos.copy(t.pos), c => c.vel.copy(t.vel), c => { t.dead = true; this.explosion(c.pos.clone(), 1.6); }));
     const enemyShips = new Set(this.enemies.map(e => e.ship).filter(Boolean));
     for (const s of W.allShips()) if (!enemyShips.has(s) && Math.hypot(s.g.position.x - pl.pos.x, s.g.position.z - pl.pos.z) < R) get(s, () => new Contact(this, 'ship', (SHIP_NAMES[s.type] || 'Ship'), s.L * 0.45, 40 + s.L * 1.2,
       c => c.pos.set(s.g.position.x, s.g.position.y + s.H * 0.4, s.g.position.z), c => c.vel.set(-Math.sin(s.hdg) * s.sp, 0, -Math.cos(s.hdg) * s.sp), c => { this.explosion(c.pos.clone(), 3); setTimeout(() => W.removeShip(s), 2500); }));
-    const gv = W.groundVehicles ? W.groundVehicles(pl.pos, Math.min(R, 15000)) : [];
+    const gv = W.groundVehicles && (!sen || sen.includes('ground')) ? W.groundVehicles(pl.pos, Math.min(R, 15000)) : [];
     gv.sort((a, b) => Math.hypot(a.wx - pl.pos.x, a.wz - pl.pos.z) - Math.hypot(b.wx - pl.pos.x, b.wz - pl.pos.z));
     for (const v of gv.slice(0, 350)) get(v, () => new Contact(this, 'ground', W.vehicleName(v), v.n ? 12 : 3.5, v.n ? 80 : 12,
       c => c.pos.set(v.wx, v.wy, v.wz), c => c.vel.set(v.vx || 0, 0, v.vz || 0), c => { W.hitVehicle(v, 999); this.explosion(c.pos.clone(), v.n ? 1.6 : 0.9); }));
@@ -509,19 +522,21 @@ export class Combat {
     for (const b of this.bullets) {
       const p0 = b.p.clone();
       b.v.y -= G * dt; b.p.addScaledVector(b.v, dt); b.life += dt;
-      if (b.life > 3.5) { b.dead = true; continue; }
-      const list = b.owner === 'player' ? hitList : [pl];
+      if (b.life > (b.max || 3.5)) { b.dead = true; continue; }
+      const list = b.owner === 'player' || b.owner === 'ciws' ? (b.owner === 'ciws' ? [] : hitList) : [pl];
       for (const t of list) {
-        const tpos = t === pl ? pl.pos : t.pos, rad = t === pl ? Math.max(4, pl.model.radius * 0.55) : t.radius;
+        const tpos = t === pl ? (pl.tgtPos || pl.pos) : t.pos, rad = t === pl ? Math.max(pl.isVehicle ? 2.5 : 4, pl.model.radius * 0.55) : t.radius;
         if (Math.abs(tpos.x - b.p.x) > 400 || Math.abs(tpos.z - b.p.z) > 400) continue;
         if (segDist(p0, b.p, tpos) < rad) {
           b.dead = true;
-          if (t === pl) { if (!this.fx.invuln) { pl.hp -= b.dmg * 0.7; pl.killer = 'Shot down by cannon fire'; } this.fx.sound('hit', pl.pos, 1); this.fire.emit(b.p, pl.vel, 0.2, 3, 1, [1, 0.9, 0.5, 1], [1, 0.4, 0.1, 0], 0); }
-          else { t.damage(b.dmg, 'gun'); this.fire.emit(b.p, t.vel || new THREE.Vector3(), 0.25, 4, 1, [1, 0.9, 0.5, 1], [1, 0.4, 0.1, 0], 0); }
+          if (t === pl) { if (!this.fx.invuln) { pl.hp -= b.dmg * 0.7; pl.killer = pl.isVehicle ? (b.shell ? 'Hit by a shell' : 'Hit by gunfire') : 'Shot down by cannon fire'; } this.fx.sound('hit', pl.pos, 1); this.fire.emit(b.p, pl.vel, 0.2, 3, 1, [1, 0.9, 0.5, 1], [1, 0.4, 0.1, 0], 0); }
+          else { t.damage(b.dmg, b.shell ? 'shell' : 'gun'); this.fire.emit(b.p, t.vel || new THREE.Vector3(), 0.25, 4, 1, [1, 0.9, 0.5, 1], [1, 0.4, 0.1, 0], 0); }
+          if (b.he) { this.explosion(b.p.clone(), b.he); this.splash(b.p, 10 * b.he + 4, b.dmg * 0.4, b.owner); }
           break;
         }
       }
-      if (!b.dead && b.p.y < 9000) { const h = W.heightLocal(b.p.x, b.p.z); if (b.p.y < h) { b.dead = true; this.dust(new THREE.Vector3(b.p.x, h, b.p.z), h <= W.SEA + 0.5); } }
+      if (!b.dead && b.shell && b.life > 0.05 && W.buildingHit(b.p.x, b.p.y, b.p.z)) { b.dead = true; this.explosion(b.p.clone(), Math.max(0.5, b.he)); }
+      if (!b.dead && b.p.y < 9000) { const h = W.heightLocal(b.p.x, b.p.z); if (b.p.y < h) { b.dead = true; const gp = new THREE.Vector3(b.p.x, h, b.p.z); if (b.he) { this.explosion(gp, b.he); this.splash(gp, 10 * b.he + 4, b.dmg * 0.4, b.owner); } else this.dust(gp, h <= W.SEA + 0.5); } }
       if (!b.dead && tn < 1600 && b.tr) {
         const t2 = b.p.clone().addScaledVector(b.v, -0.018);
         tp.set([b.p.x, b.p.y, b.p.z, t2.x, t2.y, t2.z], tn * 6);
@@ -561,7 +576,8 @@ export class Combat {
     if (this.radarOn) this.autoTarget(dt);
     this.locked = false;
     if (this.sel) {
-      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(pl.q), to = this.sel.pos.clone().sub(pl.pos), d = to.length(), ang = fwd.angleTo(to) / D2R;
+      const fwd = pl.isVehicle ? this.lookDir() : new THREE.Vector3(0, 0, -1).applyQuaternion(pl.q), to = this.sel.pos.clone().sub(pl.pos), d = to.length(), ang = this.lockAnyAngle ? 0 : fwd.angleTo(to) / D2R;
+      const LR = this.lockRange || {};
       const air = this.sel.kind === 'air';
       // automatic weapon choice: air-to-air for aircraft, air-to-ground for anything on the ground or at sea
       if (this.autoWpn) {
@@ -570,7 +586,7 @@ export class Combat {
         else if (air && this.wpn === 'radar' && d < 7000 && this.ammo.ir > 0) { this.wpn = 'ir'; this.lockT = 0; }
         else if (!air && this.wpn !== 'agm' && this.ammo.agm > 0) { this.wpn = 'agm'; this.lockT = 0; }
       }
-      const ok = this.wpn === 'ir' ? air && d < 14000 && ang < 35 : this.wpn === 'radar' ? air && d < 90000 && ang < 70 : !air && d < 28000 && ang < 50;
+      const ok = this.wpn === 'ir' ? air && d < (LR.ir || 14000) && ang < 35 : this.wpn === 'radar' ? air && d < (LR.radar || 90000) && ang < 70 : this.wpn === 'agm' ? !air && d < (LR.agm || 28000) && ang < 50 : false;
       if (ok && this.ammo[this.wpn] > 0) { this.lockT += dt; this.locked = this.lockT > (this.wpn === 'radar' ? 0.6 : 0.4); } else this.lockT = Math.max(0, this.lockT - dt * 2);
       this.selDist = d; this.selAng = ang;
     }
@@ -581,10 +597,15 @@ export class Combat {
     this.updateBlasts(dt);
     this.fire.update(dt); this.smoke.update(dt);
   }
-  splash(p, radius, dmg) {
-    for (const e of this.enemies) if (e.alive) { const d = e.pos.distanceTo(p); if (d < radius) e.damage(dmg * (1 - d / radius), 'bomb'); }
-    for (const e of this.neutral) if (e.alive) { const d = e.pos.distanceTo(p); if (d < radius + e.radius) e.damage(dmg * (1 - Math.min(1, d / (radius + e.radius))), 'bomb'); }
-    if (this.player && this.player.pos.distanceTo(p) < radius * 0.6 && !this.fx.invuln) { this.player.hp -= 40; this.player.killer = 'Caught in own bomb blast'; }
+  splash(p, radius, dmg, owner = 'player') {
+    if (owner === 'player') {
+      for (const e of this.enemies) if (e.alive) { const d = e.pos.distanceTo(p); if (d < radius) e.damage(dmg * (1 - d / radius), 'bomb'); }
+      for (const e of this.neutral) if (e.alive) { const d = e.pos.distanceTo(p); if (d < radius + e.radius) e.damage(dmg * (1 - Math.min(1, d / (radius + e.radius))), 'bomb'); }
+    }
+    const pl = this.player; if (!pl || this.fx.invuln) return;
+    const d = (pl.tgtPos || pl.pos).distanceTo(p), r = radius + (pl.isVehicle ? pl.model.radius * 0.4 : 0);
+    if (owner !== 'player' && d < r) { pl.hp -= dmg * (1 - d / r); pl.killer = 'Shell blast'; }
+    else if (owner === 'player' && d < radius * 0.6) { pl.hp -= 40; pl.killer = 'Caught in own blast'; }
   }
   updateMissile(m, dt) {
     const s = m.spec, pl = this.player;
@@ -597,8 +618,8 @@ export class Combat {
     // target position
     let tgtPos = null, tgtVel = null;
     if (m.decoy) { tgtPos = m.decoy.p; tgtVel = m.decoy.v; if (m.decoy.t > 4.4) m.decoy = null; }
-    else if (m.target === pl) { tgtPos = pl.pos; tgtVel = pl.vel; }
-    else if (m.target && m.target.alive) { tgtPos = m.target.pos; tgtVel = m.target.vel || new THREE.Vector3(); }
+    else if (m.target === pl) { tgtPos = pl.tgtPos || pl.pos; tgtVel = pl.vel; }
+    else if (m.target && m.target.alive) { tgtPos = m.target.tgtPos || m.target.pos; tgtVel = m.target.vel || new THREE.Vector3(); }
     if (tgtPos) {
       const r = tgtPos.clone().sub(m.p), R = r.length();
       if (dir.angleTo(r) > s.seeker * D2R * 1.5 && !m.decoy) { m.target = null; }
@@ -636,7 +657,7 @@ export class Combat {
     m.mesh.position.copy(m.p); m.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), m.v.clone().normalize());
     if (m.t < s.burn + 0.5) this.trail(m.p, 'missile', m.v);
     const h = W.heightLocal(m.p.x, m.p.z);
-    if (m.p.y < h) { m.alive = false; this.explosion(new THREE.Vector3(m.p.x, h, m.p.z), 1.2); this.splash(m.p, 30, 150); }
+    if (m.p.y < h) { m.alive = false; this.explosion(new THREE.Vector3(m.p.x, h, m.p.z), 1.2); this.splash(m.p, 30, 150, m.owner); }
     if (m.t > s.life || (m.t > s.burn + 2 && speed < 180)) { m.alive = false; this.explosion(m.p, 0.5, false); }
   }
   shift(dx, dz) {
@@ -644,6 +665,7 @@ export class Combat {
     for (const b of this.bullets) sh(b.p);
     for (const m of this.missiles) sh(m.p);
     for (const b of this.bombs) sh(b.p);
+    if (this.player && this.player.isVehicle) sh(this.player.tgtPos);
     for (const f of this.flares) sh(f.p);
     for (const e of this.enemies) if (e.shift) e.shift(dx, dz);
     for (const d of this.debris) sh(d.p);
@@ -661,7 +683,7 @@ function segDist(a, b, p) {
 }
 
 // ---------------- AI fighter ----------------
-class Bandit {
+export class Bandit {
   constructor(cs, spec, pos, dir, skill, i) {
     this.cs = cs; this.spec = spec; this.kind = 'air'; this.name = spec.name.split(' ').slice(-2).join(' ');
     const m = buildAircraft(spec, { enemy: true }); this.model = m; this.obj = m.root;
@@ -750,7 +772,7 @@ class Bandit {
 
 // ---------------- ground units ----------------
 const NAMES = { tank: 'Tank', truck: 'Truck', sam: 'SAM launcher', radar: 'Search radar', aaa: 'AAA gun' };
-class GroundUnit {
+export class GroundUnit {
   constructor(cs, type, x, z, rot) {
     this.cs = cs; this.type = type; this.kind = 'ground'; this.name = NAMES[type];
     this.obj = buildVehicle(type); this.obj.rotation.y = rot;
@@ -786,13 +808,14 @@ class GroundUnit {
 }
 
 // ---------------- warships ----------------
-class Warship {
+export class Warship {
   constructor(cs, type, x, z, hdg) {
-    this.cs = cs; this.kind = 'ship'; this.type = type; this.name = W.allShips ? ({ destroyer: 'Destroyer', frigate: 'Frigate', patrol: 'Patrol boat' })[type] : type;
+    this.cs = cs; this.kind = 'ship'; this.type = type; this.name = SHIP_NAMES[type] || type;
     this.ship = W.addShip(type, x, z, hdg, { mil: true }); this.ship.sp *= 0.7;
-    this.obj = null; this.alive = true; this.hp = { destroyer: 260, frigate: 180, patrol: 60 }[type];
+    this.obj = null; this.alive = true; this.hp = { destroyer: 260, frigate: 180, patrol: 60, container: 340, tanker: 320, bulk: 260 }[type] || 150;
+    this.armed = type === 'destroyer' || type === 'frigate' || type === 'patrol';
     this.radius = this.ship.L * 0.45; this.cd = 10 + Math.random() * 10; this.vel = new THREE.Vector3();
-    this.pos = this.ship.g.position;
+    this.pos = this.ship.g.position; this.tgtPos = new THREE.Vector3();
   }
   damage(d) {
     if (!this.alive) return;
@@ -808,11 +831,14 @@ class Warship {
       if (this.dying < 0) { W.removeShip(this.ship); this.dying = 0; }
       return;
     }
+    this.tgtPos.copy(this.pos).y += this.ship.H * 0.35;
     const d = pl.pos.distanceTo(this.pos);
+    if (pl.isVehicle && cs.navalAI && cs.navalAI(this, dt, pl)) return;
+    if (!this.armed) return;
     this.cd -= dt;
     if (this.type !== 'patrol' && this.cd <= 0 && d < 22000 && !pl.crashed) {
       cs.launch('enemy', 'sam', this.pos.clone().add(new THREE.Vector3(0, 12, 0)), new THREE.Vector3(0, 35, 0), pl.pos.clone().sub(this.pos).normalize(), pl);
-      cs.fx.msg('SHIP SAM LAUNCH!'); this.cd = (this.type === 'destroyer' ? 12 : 18) + Math.random() * 8;
+      cs.fx.msg(pl.isVehicle ? 'ANTI-SHIP MISSILE INBOUND!' : 'SHIP SAM LAUNCH!'); this.cd = (this.type === 'destroyer' ? 12 : 18) + Math.random() * 8 + (pl.isVehicle ? 14 : 0);
     }
     if (d < 2500 && !pl.crashed) {
       const aim = pl.pos.clone().addScaledVector(pl.vel, d / 1000).sub(this.pos).normalize();

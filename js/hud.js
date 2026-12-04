@@ -37,6 +37,8 @@ export class Hud {
     const c = this.h, d = this.dpr, Wd = innerWidth, Hd = innerHeight;
     c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, Wd, Hd);
     const pl = s.plane; if (!pl) return;
+    if (pl.isVehicle) { this.drawVehicle(c, s, Wd, Hd); return; }
+    if (s.service) this.serviceBox(c, s.service, Wd, Hd);
     const U = this.units(s.units);
     const cockpit = s.view === 'cockpit';
     const conformal = cockpit && (pl.spec.mil || s.hudAlways) && s.hudOn;
@@ -51,6 +53,146 @@ export class Hud {
     if (showPanel) this.drawPanel(s, U);
     this.mc.style.display = s.mapOn ? 'block' : 'none';
     if (s.mapOn) this.drawMap(s);
+  }
+
+  // ---------------- cars, armour, ships and the submarine ----------------
+  drawVehicle(c, s, Wd, Hd) {
+    const pl = s.plane;
+    if (s.underwater) { const g = c.createLinearGradient(0, 0, 0, Hd); g.addColorStop(0, 'rgba(20,90,110,0.55)'); g.addColorStop(1, 'rgba(2,20,30,0.8)'); c.fillStyle = g; c.fillRect(0, 0, Wd, Hd); }
+    if (s.view === 'cockpit' && pl.cls === 'sub') this.periscope(c, s, Wd, Hd);
+    if (s.hudOn) {
+      this.compass(c, pl.heading, Wd);
+      this.vehDash(c, s, Wd, Hd);
+      this.vehStrip(c, s, Wd, Hd);
+      if (pl.armed && pl.cls !== 'sub' && !pl.crashed) this.reticle(c, s, Wd, Hd);
+    }
+    const w = [], blink = Math.floor(performance.now() / 333) % 2 === 0, sp = pl.spec;
+    if (s.combat && s.combat.mws > 0) w.push(['MISSILE', RED]);
+    if (pl.torpWarn) w.push(['TORPEDO', RED]);
+    if (pl.cls === 'sub' && pl.depth > sp.testDepth) w.push([pl.depth > sp.crushDepth ? 'CRUSH DEPTH' : 'TEST DEPTH', pl.depth > sp.crushDepth ? RED : AMBER]);
+    if (pl.aground) w.push(['AGROUND', AMBER]);
+    if (!sp.nuclear && pl.fuel <= 0) w.push(['NO FUEL', RED]); else if (!sp.nuclear && pl.fuel < sp.fuel * 0.1) w.push(['LOW FUEL', AMBER]);
+    if (pl.hp < 50) w.push(['DAMAGE', AMBER]);
+    if (w.length) {
+      c.save(); c.font = BC(22, 700); c.textAlign = 'center';
+      w.forEach(([txt, col], i) => { const y = 96 + i * 36, tw = c.measureText(txt).width + 36; c.fillStyle = BOX; c.fillRect(Wd / 2 - tw / 2, y - 23, tw, 32); c.fillStyle = col; c.fillRect(Wd / 2 - tw / 2, y + 6, tw, 3); c.globalAlpha = col === RED && !blink ? 0.35 : 1; c.fillText(txt, Wd / 2, y); c.globalAlpha = 1; });
+      c.restore();
+    }
+    if (s.combatOn) this.targets(c, s, Wd, Hd);
+    if (s.service) this.serviceBox(c, s.service, Wd, Hd);
+    this.pc.style.display = 'none';
+    this.mc.style.display = s.mapOn ? 'block' : 'none';
+    if (s.mapOn) this.drawMap(s);
+  }
+  compass(c, hdg, Wd) {
+    const w = 360, x0 = Wd / 2 - w / 2, y = 8, pxd = 3;
+    c.save(); c.fillStyle = BOX; c.fillRect(x0, y, w, 30); c.beginPath(); c.rect(x0, y, w, 30); c.clip();
+    c.strokeStyle = WHITE; c.fillStyle = WHITE; c.lineWidth = 1; c.font = F(11, 600); c.textAlign = 'center';
+    for (let h = Math.floor((hdg - 60) / 5) * 5; h <= hdg + 60; h += 5) {
+      const x = Wd / 2 + (h - hdg) * pxd, hh = ((h % 360) + 360) % 360;
+      c.beginPath(); c.moveTo(x, y + 30); c.lineTo(x, y + (hh % 10 ? 25 : 21)); c.stroke();
+      if (hh % 30 === 0) c.fillText(({ 0: 'N', 90: 'E', 180: 'S', 270: 'W' })[hh] || String(hh / 10).padStart(2, '0'), x, y + 15);
+    }
+    c.restore();
+    c.fillStyle = YEL; c.beginPath(); c.moveTo(Wd / 2, y + 30); c.lineTo(Wd / 2 - 6, y + 38); c.lineTo(Wd / 2 + 6, y + 38); c.fill();
+    c.fillStyle = WHITE; c.font = F(13, 600); c.textAlign = 'center'; c.fillText(pad(hdg, 3) + '°', Wd / 2, y + 54);
+  }
+  vehDash(c, s, Wd, Hd) {
+    const pl = s.plane, sp = pl.spec, sea = pl.cls === 'ship' || pl.cls === 'sub', met = s.units === 'metric';
+    const w = 300, h = 158, x = Math.round(Wd / 2 - w / 2), y = Hd - h - 16;
+    c.save(); c.fillStyle = BOX; c.fillRect(x, y, w, h);
+    const spd = sea ? Math.abs(pl.v) / KT : met ? Math.abs(pl.v) * 3.6 : Math.abs(pl.v) * 2.23694, unit = sea ? 'KT' : met ? 'KM/H' : 'MPH';
+    c.fillStyle = WHITE; c.font = F(40, 600); c.textAlign = 'left'; c.fillText(sea ? spd.toFixed(1) : Math.round(spd), x + 14, y + 48);
+    c.fillStyle = DIM; c.font = B(12, 600); c.fillText(unit + (pl.v < -0.2 ? ' ASTERN' : ''), x + 16, y + 66);
+    const bar = (yy, label, frac, txt, col) => {
+      c.fillStyle = DIM; c.font = B(12, 500); c.textAlign = 'left'; c.fillText(label, x + 14, yy);
+      c.fillStyle = 'rgba(255,255,255,0.08)'; c.fillRect(x + 84, yy - 10, 130, 10); c.fillStyle = col || OK; c.fillRect(x + 84, yy - 10, 130 * clampN(frac, 0, 1), 10);
+      c.fillStyle = WHITE; c.font = F(12); c.textAlign = 'right'; c.fillText(txt, x + w - 12, yy);
+    };
+    const dens = /petrol/i.test(sp.fuelName || '') ? 0.745 : 0.82, litres = pl.fuel / dens;
+    const rng = pl.ff > 0 && Math.abs(pl.v) > 1 ? pl.fuel / pl.ff * Math.abs(pl.v) : null;
+    const fuelTxt = sp.nuclear ? 'Reactor — unlimited' : (sea && pl.fuel > 5000 ? (pl.fuel / 1000).toFixed(0) + ' t' : Math.round(litres) + ' L') + (rng ? ' · ' + (sea ? Math.round(rng / 1852) + ' nm' : Math.round(rng / 1000) + ' km') : '');
+    const fuelCol = !sp.nuclear && pl.fuel < sp.fuel * 0.1 ? AMBER : OK;
+    c.textAlign = 'right';
+    if (pl.cls === 'car' || pl.cls === 'tank') {
+      c.fillStyle = YEL; c.font = F(26, 700); c.fillText(pl.gear, x + w - 14, y + 44);
+      c.fillStyle = DIM; c.font = B(11, 500); c.fillText(pl.engOff ? 'ENGINE OFF' : pl.fuel <= 0 ? 'NO FUEL' : sp.turbine ? 'TURBINE' : 'AUTO', x + w - 14, y + 62);
+      bar(y + 92, sp.turbine ? 'N2' : 'RPM', pl.rpm / (sp.turbine ? 3000 : 6500), Math.round(pl.rpm) + (sp.turbine ? '' : ' rpm'), pl.rpm > 5800 ? AMBER : OK);
+      bar(y + 114, 'Fuel', pl.fuel / sp.fuel, fuelTxt, fuelCol);
+      bar(y + 136, 'Hull', pl.hp / 100, Math.max(0, Math.round(pl.hp)) + '%', pl.hp < 50 ? AMBER : OK);
+      c.fillStyle = DIM; c.font = B(11, 500); c.textAlign = 'left'; c.fillText(pl.air ? 'AIRBORNE' : Math.abs(pl.pitch) > 0.2 ? 'STEEP SLOPE ' + Math.round(pl.pitch / D2R) + '°' : '', x + 14, y + 152);
+    } else {
+      const names = ['FULL ASTERN', 'HALF ASTERN', 'SLOW ASTERN', 'STOP', 'SLOW AHEAD', 'HALF AHEAD', 'FULL AHEAD', 'FLANK'];
+      c.fillStyle = YEL; c.font = BC(20, 700); c.fillText(names[pl.order + 3], x + w - 14, y + 34);
+      // rudder indicator
+      const rx = x + w - 140, ry = y + 52; c.strokeStyle = HAIRL; c.strokeRect(rx, ry, 126, 8); c.fillStyle = WHITE; c.fillRect(rx + 63 + pl.rud * 60 - 2, ry - 2, 4, 12);
+      c.fillStyle = DIM; c.font = B(11, 500); c.fillText('RUDDER ' + Math.abs(Math.round(pl.rud * 35)) + '° ' + (pl.rud > 0.02 ? 'R' : pl.rud < -0.02 ? 'L' : ''), x + w - 14, ry + 24);
+      if (pl.cls === 'sub') {
+        const du = met ? 1 : 1 / FT, dl = met ? ' m' : ' ft';
+        c.fillStyle = WHITE; c.font = F(22, 600); c.textAlign = 'left'; c.fillText(Math.round(pl.depth * du) + dl, x + 14, y + 100);
+        c.fillStyle = DIM; c.font = B(11, 500); c.fillText('DEPTH · ordered ' + Math.round(pl.depthOrder * du) + dl + ' · ' + (pl.depth < 1 ? 'SURFACED' : pl.depth <= 22 ? 'PERISCOPE DEPTH' : 'SUBMERGED'), x + 14, y + 116);
+        c.fillText('Pitch ' + (pl.dpitch / D2R).toFixed(0) + '° · ' + (pl.ddepth > 0.2 ? 'descending' : pl.ddepth < -0.2 ? 'ascending' : 'level') + ' · test ' + Math.round(sp.testDepth * du) + dl, x + 14, y + 132);
+        bar(y + 150, 'Hull', pl.hp / 100, Math.max(0, Math.round(pl.hp)) + '%', pl.hp < 50 ? AMBER : OK);
+      } else {
+        bar(y + 104, 'Fuel', pl.fuel / sp.fuel, fuelTxt, fuelCol);
+        bar(y + 126, 'Hull', pl.hp / 100, Math.max(0, Math.round(pl.hp)) + '%', pl.hp < 50 ? AMBER : OK);
+        c.fillStyle = DIM; c.font = B(11, 500); c.textAlign = 'left'; c.fillText(pl.aground ? 'AGROUND' : 'Turn rate ' + (pl.yawRate / D2R * 60).toFixed(0) + '°/min', x + 14, y + 148);
+      }
+    }
+    c.restore();
+  }
+  vehStrip(c, s, Wd, Hd) {
+    const pl = s.plane, cs = s.combat, w = pl.spec.weapons, rows = [];
+    rows.push([pl.spec.name.length > 38 ? pl.spec.name.slice(0, 36) + '…' : pl.spec.name, '', '']);
+    if (w && cs && cs.ammo) {
+      if (w.gun) rows.push(['Gun', cs.ammo.gun, w.gun.name + (pl.wsel === 'gun' ? ' ◂' : ''), pl.wsel === 'gun' ? YEL : null]);
+      if (w.mg) rows.push(['Coax', cs.ammo.mg, w.mg.name.replace(' coax', '') + (pl.wsel === 'mg' ? ' ◂' : ''), pl.wsel === 'mg' ? YEL : null]);
+      if (w.torp) rows.push(['Torpedo', cs.ammo.torp, w.torp.name + (pl.wsel === 'torp' ? ' ◂' : ''), pl.wsel === 'torp' ? YEL : null]);
+      for (const m of w.missiles || []) rows.push([m.t === 'radar' ? 'SAM' : 'Missile', cs.ammo[m.t] || 0, m.name + ((pl.cls === 'sub' ? pl.wsel === 'agm' : cs.wpn === m.t) ? ' ◂' : ''), (pl.cls === 'sub' ? pl.wsel === 'agm' : cs.wpn === m.t) && pl.cls !== 'tank' ? YEL : null]);
+      rows.push([pl.cls === 'sub' ? 'Decoys' : pl.cls === 'ship' ? 'Chaff' : 'Smoke', cs.ammo.flares, '']);
+      const g = pl.curGun(); if (g && g.rps < 1) rows.push(['Reload', pl.reload > 0 ? pl.reload.toFixed(1) + ' s' : 'READY', pl.fcs ? (pl.aligned ? 'FCS solution · on target' : 'FCS laying gun') : 'Manual aim', pl.reload > 0 ? AMBER : OK]);
+    }
+    if (s.combatOn) { rows.push(['Kills', cs.kills, '']); if (cs.sel) rows.push(['Target', cs.sel.name, (cs.sel.pos.distanceTo(pl.pos) / 1000).toFixed(2) + ' km' + (cs.locked ? ' · LOCK' : ''), cs.locked ? RED : null]); }
+    c.save();
+    const lh = 22, ww = 300, h = rows.length * lh + 16, x = Wd - ww - 16, y = Hd - h - 16;
+    c.fillStyle = BOX; c.fillRect(x, y, ww, h);
+    rows.forEach(([k, v, dtl, col], i) => {
+      const yy = y + 8 + i * lh + 15;
+      c.textAlign = 'left'; c.fillStyle = i ? DIM : WHITE; c.font = i ? B(13, 500) : B(13, 700); c.fillText(k, x + 12, yy);
+      c.fillStyle = col || WHITE; c.font = F(13, 500); c.fillText(String(v), x + 86, yy);
+      c.textAlign = 'right'; c.fillStyle = col && i ? col : DIM; c.font = B(12, 500); c.fillText(dtl || '', x + ww - 12, yy);
+    });
+    c.restore();
+  }
+  reticle(c, s, Wd, Hd) {
+    const pl = s.plane, cs = s.combat, g = pl.curGun(); if (!g) return;
+    const m = pl.muzzle(new THREE.Vector3()), d = pl.fcs && cs.sel ? cs.sel.pos.distanceTo(pl.pos) : 900;
+    const p = this.project(m.addScaledVector(pl.aimDir, d), s.camera, Wd, Hd); if (p.z >= 1) return;
+    c.save(); c.strokeStyle = pl.fcs && pl.aligned ? RED : GREEN; c.fillStyle = c.strokeStyle; c.lineWidth = 1.6;
+    c.beginPath(); c.arc(p.x, p.y, 14, 0, Math.PI * 2); c.moveTo(p.x - 26, p.y); c.lineTo(p.x - 16, p.y); c.moveTo(p.x + 16, p.y); c.lineTo(p.x + 26, p.y); c.moveTo(p.x, p.y + 16); c.lineTo(p.x, p.y + 26); c.stroke();
+    c.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
+    if (g.rps < 1 && pl.reload > 0) { c.strokeStyle = AMBER; c.beginPath(); c.arc(p.x, p.y, 19, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - pl.reload * g.rps)); c.stroke(); }
+    c.font = F(11, 600); c.textAlign = 'center'; c.fillText(pl.fcs ? 'RNG ' + Math.round(d) + ' M' : g.name, p.x, p.y + 42);
+    c.restore();
+  }
+  periscope(c, s, Wd, Hd) {
+    const cx = Wd / 2, cy = Hd / 2, r = Math.min(Wd, Hd) * 0.46, pl = s.plane;
+    c.save(); c.fillStyle = '#000'; c.beginPath(); c.rect(0, 0, Wd, Hd); c.arc(cx, cy, r, 0, Math.PI * 2, true); c.fill();
+    const g = c.createRadialGradient(cx, cy, r * 0.75, cx, cy, r); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.75)'); c.fillStyle = g; c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = 'rgba(0,0,0,0.85)'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(cx - r, cy); c.lineTo(cx + r, cy); c.moveTo(cx, cy - r); c.lineTo(cx, cy + r); c.stroke();
+    for (let i = -8; i <= 8; i++) { if (!i) continue; c.beginPath(); c.moveTo(cx + i * r / 9, cy - 6); c.lineTo(cx + i * r / 9, cy + 6); c.stroke(); }
+    const dir = s.camera.getWorldDirection(new THREE.Vector3()), brg = ((Math.atan2(dir.x, -dir.z) / D2R) + 360) % 360, rel = ((brg - pl.heading) + 360) % 360;
+    c.fillStyle = '#e8ecf2'; c.font = F(14, 600); c.textAlign = 'center'; c.fillText('BRG ' + pad(brg, 3) + '°   REL ' + pad(rel, 3) + '°', cx, cy + r - 26);
+    if (!s.scopeUp) { c.fillStyle = 'rgba(0,25,35,0.7)'; c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.fill(); c.fillStyle = AMBER; c.font = BC(22, 700); c.fillText('PERISCOPE UNDER WATER — P for periscope depth', cx, cy - 20); }
+    c.restore();
+  }
+  serviceBox(c, sv, Wd, Hd) {
+    const w = 470, h = 30 + sv.lines.length * 18 + (sv.prog != null ? 12 : 0), x = Wd / 2 - w / 2, y = Hd - h - 190 > 120 ? Hd - h - 190 : 120;
+    c.save(); c.fillStyle = BOX; c.fillRect(x, y, w, h); c.fillStyle = YEL; c.fillRect(x, y, 3, h);
+    c.fillStyle = WHITE; c.font = B(14, 700); c.textAlign = 'left'; c.fillText(sv.title, x + 14, y + 20);
+    c.font = F(12); sv.lines.forEach((l, i) => { c.fillStyle = i === sv.lines.length - 1 && /^O stop/.test(l) ? DIM : WHITE; c.fillText(l, x + 14, y + 40 + i * 18); });
+    if (sv.prog != null) { const by = y + h - 12; c.fillStyle = 'rgba(255,255,255,0.1)'; c.fillRect(x + 14, by, w - 28, 5); c.fillStyle = OK; c.fillRect(x + 14, by, (w - 28) * clampN(sv.prog, 0, 1), 5); }
+    c.restore();
   }
 
   hudSymbology(c, s, U, Wd, Hd) {
@@ -349,7 +491,13 @@ export class Hud {
     c.fillText(`VC   ${Math.round(vc / KT)} KT`, x + 112, y + 40);
     c.fillText(`ALT  ${Math.round(e.pos.y / FT)} FT`, x + 10, y + 58);
     if (asp != null) c.fillText(`ASP  ${asp}°`, x + 112, y + 58);
-    c.fillStyle = cs.locked ? RED : AMBER; c.fillText(`${({ ir: 'AIM-9 IR', radar: 'AIM-120', agm: 'AGM' })[cs.wpn]} ${cs.locked ? 'LOCKED' : cs.lockT > 0 ? 'LOCKING' : 'NO LOCK'}`, x + 10, y + 80);
+    if (pl.isVehicle && (!cs.wpnNames || !cs.wpnNames[cs.wpn] || pl.cls === 'tank' || (pl.cls === 'sub' && pl.wsel === 'torp'))) {
+      const g = pl.cls === 'sub' ? null : pl.curGun();
+      c.fillStyle = pl.fcs ? OK : AMBER; c.fillText(pl.cls === 'sub' ? (e.kind === 'ship' ? 'Mk 48 FIRING SOLUTION' : 'NOT A SHIP') : g ? `${g.name.split(' ')[0]} ${pl.fcs ? 'FCS SOLUTION' : d > g.range ? 'OUT OF RANGE' : 'NO SOLUTION'}` : 'NO WEAPON', x + 10, y + 80);
+      c.fillStyle = DIM; c.fillText(e.designated ? 'DESIGNATED (U)' : cs.manualT > 0 ? 'MANUAL (T)' : 'AUTO TRACK', x + 10, y + 98);
+      return;
+    }
+    c.fillStyle = cs.locked ? RED : AMBER; c.fillText(`${(cs.wpnNames && cs.wpnNames[cs.wpn]) || ({ ir: 'AIM-9 IR', radar: 'AIM-120', agm: 'AGM' })[cs.wpn] || 'GUN'} ${cs.locked ? 'LOCKED' : cs.lockT > 0 ? 'LOCKING' : 'NO LOCK'}`, x + 10, y + 80);
     c.fillStyle = DIM; c.fillText(e.designated ? 'DESIGNATED (U)' : cs.manualT > 0 ? 'MANUAL (T)' : 'AUTO TRACK', x + 10, y + 98);
   }
   // Radar scope (plan position): heading-up, range ring, contacts coloured by type, the locked one in red.
@@ -593,6 +741,8 @@ export class Hud {
     c.fillStyle = '#e8e6dc';
     for (const t of W.allTraffic()) { const m = toMap(t.pos.x, t.pos.z); c.beginPath(); c.arc(m[0], m[1], 2.5, 0, Math.PI * 2); c.fill(); }
     if (s.combat) for (const e of s.combat.enemies) if (e.alive) { const m = toMap(e.pos.x, e.pos.z); c.fillStyle = e === s.combat.sel ? '#ffc14d' : '#ff5a4a'; c.beginPath(); c.moveTo(m[0], m[1] - 5); c.lineTo(m[0] + 4, m[1] + 4); c.lineTo(m[0] - 4, m[1] + 4); c.fill(); }
+    for (const mk of s.mapMarks || []) { const m = toMap(mk.x, mk.z); c.fillStyle = mk.col; c.beginPath(); c.arc(m[0], m[1], 4, 0, Math.PI * 2); c.fill(); if (mk.label) { c.font = F(10, 600); c.textAlign = 'left'; c.fillText(mk.label, m[0] + 6, m[1] + 3); } }
+    for (const t of s.torpedoes || []) { const m = toMap(t.p.x, t.p.z); c.fillStyle = t.owner === 'enemy' ? '#ff5a4a' : '#78dcff'; c.fillRect(m[0] - 1.5, m[1] - 1.5, 3, 3); }
     c.restore();
     // own aircraft
     c.fillStyle = YEL; c.beginPath(); c.moveTo(R, R - 9); c.lineTo(R + 7, R + 7); c.lineTo(R, R + 3); c.lineTo(R - 7, R + 7); c.closePath(); c.fill();

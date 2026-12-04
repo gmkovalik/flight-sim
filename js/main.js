@@ -5,7 +5,8 @@ import { buildAircraft, attachGLB } from './models.js';
 import { buildCockpit } from './cockpit.js';
 import * as W from './world.js';
 import { Plane, atmos } from './flight.js';
-import { Combat } from './combat.js';
+import { Combat, Warship, Bandit } from './combat.js';
+import { VEHICLES, VEHICLE_MAP, Vehicle, Service, setupBattle, updateOrdnance, shiftOrdnance, resetOrdnance, ordnanceList, vehicleModel } from './drive.js';
 import { Hud } from './hud.js';
 import { Sound } from './audio.js';
 
@@ -42,6 +43,9 @@ const fx = {
   msg: (t, d) => toast(t, d), infAmmo: false, invuln: false,
 };
 const combat = new Combat(scene, fx);
+const service = new Service(scene, combat, (t, d) => toast(t, d), AIRCRAFT);
+const ALL = [...AIRCRAFT, ...VEHICLES];
+const specOf = id => ALL.find(a => a.id === id) || AIRCRAFT[0];
 // blob shadow
 const shTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); const g = x.createRadialGradient(32, 32, 4, 32, 32, 32); g.addColorStop(0, 'rgba(0,0,0,0.55)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
 const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: shTex, transparent: true, depthWrite: false }));
@@ -79,15 +83,29 @@ function specRows(a) {
     ['Engines', eng], ['Cruise', a.perf.cruise + ' kt TAS'], ['Never exceed', a.perf.mmo && a.perf.mmo > 1 ? 'Mach ' + a.perf.mmo : a.perf.vne + ' kt' + (a.perf.mmo ? ' / M ' + a.perf.mmo : '')],
     ['Stall / rotate', `${a.perf.vs} / ${a.perf.vr} kt`], ['Ceiling', a.perf.ceil.toLocaleString() + ' ft'], ['Controls', a.ctrl.fbw ? 'Fly-by-wire' : 'Conventional'], ['Limit load', `+${a.ctrl.glim} g`], ['Armament', arm]];
 }
+function vehRows(v) {
+  const w = v.weapons, sea = v.cls === 'ship' || v.cls === 'sub';
+  const arm = w ? [w.gun ? w.gun.name + ' (' + w.gun.rounds + ')' : null, w.mg ? w.mg.name : null, w.torp ? w.torp.n + ' × ' + w.torp.name : null, ...(w.missiles || []).map(m => m.n + ' × ' + m.name)].filter(Boolean).join(', ') : 'None';
+  const mass = v.mass >= 1e6 ? Math.round(v.mass / 1000).toLocaleString() + ' t' : v.mass >= 10000 ? (v.mass / 1000).toFixed(1) + ' t' : v.mass.toLocaleString() + ' kg';
+  const pw = v.power >= 5000 ? Math.round(v.power / 1000) + ' MW' : Math.round(v.power * 1.341).toLocaleString() + ' hp';
+  const spd = sea ? Math.round(v.vmax / KT) + ' kt' + (v.vsub ? ' surfaced / ' + Math.round(v.vsub / KT) + ' kt dived' : '') : Math.round(v.vmax * 3.6) + ' km/h';
+  const fuel = v.nuclear ? 'S9G reactor (no refuelling)' : v.fuel >= 10000 ? Math.round(v.fuel / 1000).toLocaleString() + ' t ' + v.fuelName : Math.round(v.fuel / (v.fuelName === 'Petrol' ? 0.745 : 0.82)) + ' L ' + v.fuelName;
+  const rows = [['Type', v.cat], ['Crew', v.crew], ['Mass', mass], ['Power', pw + (v.turbine ? ', gas turbine' : '')], ['Top speed', spd], ['Fuel', fuel], ['Armament', arm]];
+  if (v.testDepth) rows.push(['Test depth', v.testDepth + ' m']);
+  return rows;
+}
 function renderAcList() {
-  const cats = [...new Set(AIRCRAFT.map(a => a.cat))];
-  $('acList').innerHTML = cats.map(c => `<h4>${esc(c)}</h4>` + AIRCRAFT.filter(a => a.cat === c).map(a => `<div class="item${a.id === C.ac ? ' sel' : ''}" tabindex="0" data-ac="${a.id}"><span>${esc(a.name)}</span><span>${a.mil ? 'MIL' : 'CIV'} · ${a.mtow >= 10000 ? Math.round(a.mtow / 1000) + ' t' : a.mtow + ' kg'}</span></div>`).join('')).join('');
+  const cats = [...new Set(ALL.map(a => a.cat))];
+  $('acList').innerHTML = cats.map(c => `<h4>${esc(c)}</h4>` + ALL.filter(a => a.cat === c).map(a => `<div class="item${a.id === C.ac ? ' sel' : ''}" tabindex="0" data-ac="${a.id}"><span>${esc(a.name)}</span><span>${a.mil ? 'MIL' : 'CIV'} · ${a.mtow >= 1e6 ? Math.round(a.mtow / 1000).toLocaleString() + ' t' : a.mtow >= 10000 ? Math.round(a.mtow / 1000) + ' t' : a.mtow + ' kg'}</span></div>`).join('')).join('');
 }
 function selectAc(id) {
+  if (!ALL.some(x => x.id === id)) id = 'c172';
   C.ac = id; save(); renderAcList();
-  const a = AIRCRAFT.find(x => x.id === id);
+  const a = specOf(id), veh = VEHICLE_MAP.has(id);
   $('acName').textContent = a.name;
-  $('acSpecs').innerHTML = specRows(a).map(r => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('');
+  $('acSpecs').innerHTML = (veh ? vehRows(a) : specRows(a)).map(r => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('');
+  $('payPct').closest('.row').style.display = veh ? 'none' : '';
+  $('fuelPct').closest('.row').style.display = a.nuclear ? 'none' : '';
   $('acDesc').textContent = a.desc;
   preview.set(a);
   updateSummary();
@@ -116,8 +134,12 @@ const preview = (() => {
   return {
     set(spec) {
       if (obj) sc.remove(obj);
-      const m = buildAircraft(spec); obj = m.root; rad = m.radius; sc.add(obj); attachGLB(m, spec);
-      obj.position.y = spec.geo.gear.h; grid.scale.setScalar(rad * 1.6); catcher.scale.setScalar(rad * 3);
+      if (spec.cls) {   // vehicle, ship or submarine
+        const m = vehicleModel(spec); obj = m.root; rad = m.radius; sc.add(obj);
+        obj.position.y = spec.cls === 'ship' ? (m.draft || 0) : spec.cls === 'sub' ? m.R : 0;
+        obj.traverse(o => { if (o.isMesh) { o.castShadow = true; } });
+      } else { const m = buildAircraft(spec); obj = m.root; rad = m.radius; sc.add(obj); attachGLB(m, spec); obj.position.y = spec.geo.gear.h; }
+      grid.scale.setScalar(rad * 1.6); catcher.scale.setScalar(rad * 3);
       dl.position.set(4, 7, 3).normalize().multiplyScalar(rad * 3);
       const c = dl.shadow.camera; c.left = c.bottom = -rad * 1.3; c.right = c.top = rad * 1.3; c.near = 0.1; c.far = rad * 8; c.updateProjectionMatrix();
     },
@@ -227,13 +249,18 @@ function renderKeys() {
     t('Advanced — full aircraft controls', [[k('↑ ↓') + ' / ' + k('Num8 Num2'), 'Elevator (push / pull)'], [k('← →') + ' / ' + k('Num4 Num6'), 'Ailerons'], [k('Q E'), 'Rudder and nosewheel steering'], [k('Shift Ctrl') + ' ' + k('PgUp PgDn'), 'Throttle up / down; ' + k('F1') + ' idle, ' + k('F2 F3') + ' step, ' + k('F4') + ' full / afterburner'], [k('[ ]') + ' / ' + k('Num7 Num1'), 'Elevator trim nose down / up'], [k('Y'), 'Mouse yoke on / off'], [k('Backspace'), 'Reverse thrust (on ground, idle)'], [k('P'), 'Autopilot (heading, altitude) — panel bottom right'], ['Gamepad', 'Left stick pitch/roll, right stick rudder, triggers throttle, A gun, B missile, X flares, Y camera']], S.scheme === 'advanced') +
     t('Aircraft systems', [[k('G'), 'Landing gear'], [k('F V'), 'Flaps extend / retract one notch'], [k('B'), 'Wheel brakes (hold); ' + k('Shift') + '+' + k('B') + ' parking brake'], [k('/'), 'Speed brake / spoilers'], [k('L'), 'Exterior lights'], [k('P'), 'Autopilot engage / disengage']]) +
     t('Views and display', [[k('Tab'), 'Next camera'], [k('1 2 3 4 5'), 'Cockpit, chase, orbit, fly-by, tower'], ['Mouse drag', 'Look around / orbit'], ['Wheel', 'Zoom'], [k('H'), 'HUD and data on / off'], [k('M'), 'Moving map'], [k('I'), 'Instrument panel'], [k('Esc'), 'Pause menu']]) +
-    t('Combat', [[k('Space'), 'Guns (hold)'], [k('Enter'), 'Fire selected missile'], [k('R'), 'Select IR / radar / air-to-ground missile'], [k('T'), 'Next target (the sim also auto-tracks what you look at)'], [k('U'), 'Designate / lock what is in the centre of view (or a ground point)'], [k('K'), 'Radar range'], [k('Shift') + k('K'), 'Radar on / standby'], [k('J'), 'Target camera'], [k('N'), 'Release bomb (follow the CCIP pipper)'], [k('C'), 'Flares']]);
-    t('Zoom', [[k('Z'), 'Zoom 1× / 2× / 4× / 8×'], [k('X'), 'Hold to zoom in close'], ['Mouse wheel', 'Zoom (cockpit) / camera distance']]);
+    t('Combat', [[k('Space'), 'Guns (hold)'], [k('Enter'), 'Fire selected missile'], [k('R'), 'Select IR / radar / air-to-ground missile'], [k('T'), 'Next target (the sim also auto-tracks what you look at)'], [k('U'), 'Designate / lock what is in the centre of view (or a ground point)'], [k('K'), 'Radar range'], [k('Shift') + k('K'), 'Radar on / standby'], [k('J'), 'Target camera'], [k('N'), 'Release bomb (follow the CCIP pipper)'], [k('C'), 'Flares']]) +
+    t('Zoom', [[k('Z'), 'Zoom 1× / 2× / 4× / 8×'], [k('X'), 'Hold to zoom in close'], ['Mouse wheel', 'Zoom (cockpit) / camera distance']]) +
+    t('Fuel and ammunition (all vehicles and aircraft)', [[k('O'), 'Call for fuel / rearm (press again to stop). Aircraft: stop on an airfield, parking brake (Shift+B), throttle idle. In the air: call a tanker (F-16, F-22, A-10, B-52 boom; F/A-18 probe), then fly formation behind it; ' + k('Shift') + '+' + k('O') + ' sends it home'], ['', 'Cars: O points you to the nearest real petrol station, then stop there and press O. Humvee and tank: supply trucks drive up. Warships: a fleet oiler comes alongside (UNREP), hold course at 5–16 kt. Yacht: within 300 m of shore. Submarine: nuclear, never refuels'], [k('.'), 'Speed up the service time ×1 / ×10 / ×60']]) +
+    t('Cars and tanks', [[k('W S') + ' / ' + k('↑ ↓'), 'Accelerate / brake and reverse'], [k('A D') + ' / ' + k('← →'), 'Steer (tanks pivot on the spot)'], [k('B'), 'Hand brake'], [k('E'), 'Engine on / off'], ['Mouse drag', 'Look around: the turret or roof gun follows your view'], [k('Space'), 'Fire the gun (hold) · tanks: the fire-control computer lays the gun on a selected target'], [k('R'), 'Tank: main gun / coax machine gun · Humvee: TOW missile'], [k('Enter'), 'Fire missile (needs lock)'], [k('C'), 'Smoke grenades'], [k('1'), 'Gunner sight']]) +
+    t('Ships and submarine', [[k('W S'), 'Engine telegraph ahead / astern (Stop, Slow, Half, Full, Flank)'], [k('A D'), 'Rudder'], [k('↑ ↓'), 'Submarine: order deeper / shallower'], [k('P'), 'Submarine: periscope depth; ' + k('Shift') + '+' + k('P') + ' surface'], [k('Space'), 'Ship: fire the gun (hold) · Submarine: active sonar ping'], [k('Enter'), 'Fire missile, or torpedo on the submarine'], [k('R'), 'Next weapon (torpedo / Harpoon on the sub)'], [k('C'), 'Chaff or noisemakers'], [k('1'), 'Bridge view or periscope']]);
 }
 function updateSummary() {
-  const a = AIRCRAFT.find(x => x.id === C.ac), ap = W.airports.get(C.apt);
+  const a = specOf(C.ac), ap = W.airports.get(C.apt);
   const [ri, e] = (C.rwy || '').split(':'), rw = ri ? W.runways[+ri] : null;
-  $('sumLine').textContent = `${a.name} · ${C.apt}${rw ? ' RWY ' + (e === '1' ? rw.id1 : rw.id2) : ''} · ${$('startSel').selectedOptions[0]?.textContent.split(',')[0] || ''} · ${({ free: 'Free flight', dogfight: 'Air combat', strike: 'Ground strike', naval: 'Naval strike' })[C.mission]}`;
+  if (a.cls) { const sea = a.cls === 'ship' || a.cls === 'sub'; $('sumLine').textContent = `${a.name} · ${sea ? 'off the coast near ' + C.apt : 'at ' + C.apt} · ${C.mission === 'free' ? (sea ? 'Free sailing' : 'Free drive') : 'Battle'}`; $('flyBtn').textContent = $('flyBtn').disabled ? 'Loading…' : sea ? 'Sail' : 'Drive'; return; }
+  if (!$('flyBtn').disabled) $('flyBtn').textContent = 'Fly';
+  $('sumLine').textContent = `${a.name} · ${C.apt}${rw ? ' RWY ' + (e === '1' ? rw.id1 : rw.id2) : ''} · ${$('startSel').selectedOptions[0]?.textContent.split(',')[0] || ''} · ${({ free: 'Free flight', battle: 'Battle', dogfight: 'Air combat', strike: 'Ground strike', naval: 'Naval strike' })[C.mission]}`;
 }
 document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
 function showTab(t) { document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x.dataset.tab === t)); document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', p.id === 'p-' + t)); }
@@ -251,8 +278,81 @@ function geoAlong(rw, end, metres) {
   const f = metres / rw.len, la0 = end === 1 ? rw.lat1 : rw.lat2, lo0 = end === 1 ? rw.lon1 : rw.lon2, la1 = end === 1 ? rw.lat2 : rw.lat1, lo1 = end === 1 ? rw.lon2 : rw.lon1;
   return { lat: la0 + (la1 - la0) * f, lon: lo0 + (lo1 - lo0) * f };
 }
-async function startFlight() {
+// ---------------- vehicle start (cars, armour, ships, submarine) ----------------
+let veh = null;
+async function loadElevAround(lat, lon, zs) {
+  const ps = [];
+  for (const z of zs) { const tx = Math.floor(W.lon2tx(lon, z)), ty = Math.floor(W.lat2ty(lat, z)); for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) ps.push(W.loadElev(z, tx + dx, ty + dy, 0)); }
+  await Promise.race([Promise.all(ps), new Promise(r => setTimeout(r, 9000))]);
+}
+async function startDrive(spec) {
   if (!W.airports.has(C.apt)) { toast('Runway data is still loading'); return; }
+  snd.init(); applySettings();
+  fx.infAmmo = C.infAmmo; fx.invuln = C.invuln;
+  const ap = W.airports.get(C.apt), sea = spec.cls === 'ship' || spec.cls === 'sub';
+  let [ri, ee] = (C.rwy || bestRunway(ap)).split(':'); let rw = W.runways[+ri]; const end = +ee || 1;
+  if (!rw || rw.apt !== C.apt) rw = ap.rws[0];
+  state = 'loading'; endShown = false;
+  $('menu').classList.remove('show'); $('pause').classList.remove('show'); $('end').classList.remove('show'); $('loading').classList.add('show');
+  if (veh) { veh.dispose(); veh = null; }
+  if (model && !plane?.isVehicle) scene.remove(model.root);
+  plane = null; model = null; cockpit = null; tub = null; service.reset(); resetOrdnance(scene);
+  let o = geoAlong(rw, end, 0), hdg = (end === 1 ? rw.hdg1 : rw.hdg2) * D2R;
+  W.setOrigin(o.lat, o.lon); W.resetDynamic(); combat.reset();
+  W.setTime(C.tod); W.setVisibility(C.vis);
+  $('loadText').textContent = sea ? 'Looking for open water…' : 'Fetching elevation…';
+  await loadElevAround(o.lat, o.lon, sea ? [8, 10, 12] : [12]);
+  if (sea) {   // nearest open water deep enough for the hull, searched in widening rings
+    const need = spec.cls === 'sub' ? -70 : spec.hull === 'yacht' ? -6 : spec.hull === 'patrol' ? -10 : -25;
+    let found = null;
+    for (let r = 1500; r <= 120000 && !found; r += r < 20000 ? 1000 : 4000) for (let i = 0; i < 24; i++) {
+      const a = i / 24 * Math.PI * 2, x = Math.cos(a) * r, z = Math.sin(a) * r, g = W.toGeo(x, z);
+      if (W.rawElev(g.lat, g.lon) < need) { found = g; break; }
+    }
+    if (!found) { $('loading').classList.remove('show'); exitToMenu(); toast(`No sea deep enough for the ${spec.name} near ${C.apt}. Pick a coastal airport such as KSFO, KSAN or LIRN.`, 7); return; }
+    W.setOrigin(found.lat, found.lon); o = found;
+    await loadElevAround(o.lat, o.lon, [10, 12]);
+    let best = -1e9;   // head for the deepest water nearby
+    for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2, f = { x: Math.sin(a), z: -Math.cos(a) }; let s = 0; for (const d of [1000, 2500, 5000]) { const g = W.toGeo(f.x * d, f.z * d); s -= Math.max(-200, W.rawElev(g.lat, g.lon)); } if (s > best) { best = s; hdg = a; } }
+  }
+  const elev = sea ? 0 : (end === 1 ? rw.e1 : rw.e2) ?? W.rawElev(o.lat, o.lon);
+  W.setClouds(+C.clouds, (elev || 0) + C.cloudBase * FT);
+  veh = new Vehicle(spec, scene, { fuelFrac: C.fuelPct / 100 });
+  veh.msgFn = (t, d) => toast(t, d);
+  veh.model.root.traverse(ob => { if (ob.isMesh) ob.castShadow = true; });
+  if (sea) veh.place(0, 0, hdg);
+  else { const g = geoAlong(rw, end, Math.min(60, rw.len * 0.05)), l = W.toLocal(g.lat, g.lon); veh.place(l.x, l.z, hdg); }
+  plane = veh; model = veh.model;
+  const wd = C.windDir * D2R, ws = C.windSpd * KT; env.wind.set(-Math.sin(wd) * ws, 0, Math.cos(wd) * ws); env.turb = +C.turb;
+  combat.setPlayer(veh, 1); veh.initCombat(combat);
+  view = 'chase'; camState.init = false; look.yaw = look.pitch = 0; look.dist = 1;
+  const t0 = performance.now();
+  await new Promise(res => {
+    const tick = () => {
+      W.update(0.016, camera, { agl: 0, buildings: S.buildings, trees: S.trees });
+      updateCamera(0.016);
+      const st = W.terrainStats(), n = W.netStats(), prog = st.desired ? 1 - st.loading / st.desired : 0;
+      $('loadBar').style.width = Math.round(Math.max(0.05, prog) * 100) + '%';
+      $('loadText').textContent = `Streaming terrain and imagery — ${st.tiles} tiles ready`;
+      $('loadSub').textContent = `${n.active} downloads active, ${n.queued} queued`;
+      if ((st.loading <= 2 && performance.now() - t0 > 800) || performance.now() - t0 > 15000) res(); else setTimeout(tick, 120);
+    };
+    tick();
+  });
+  if (!sea) veh.place(veh.pos.x, veh.pos.z, veh.hdg);   // elevation refined while loading
+  if (C.mission !== 'free') setupBattle(combat, veh, { difficulty: +C.difficulty, bandits: C.bandits, enemySpec: AIRCRAFT.find(a => a.id === C.enemyType) }, { Warship, Bandit });
+  else toast(sea ? `${spec.name} · ${C.apt} coast · W/S engine orders, A/D rudder` : `${spec.name} · ${C.apt} · W/S drive, A/D steer`, 5);
+  $('loading').classList.remove('show');
+  state = 'fly'; flightStart = performance.now(); crashT = 0;
+  applySettings();
+  $('hint').textContent = 'Esc menu · Tab camera · H HUD · M map · O refuel / rearm · ' + (sea ? 'W/S engine order · A/D rudder' + (spec.cls === 'sub' ? ' · ↑/↓ depth · P periscope depth' : '') : 'W/S drive · A/D steer · B brake') + (spec.cls === 'sub' ? ' · Enter torpedo · Space sonar ping' : spec.weapons ? ' · Space fire · Enter missile' : '');
+}
+
+async function startFlight() {
+  if (VEHICLE_MAP.has(C.ac)) return startDrive(VEHICLE_MAP.get(C.ac));
+  if (!W.airports.has(C.apt)) { toast('Runway data is still loading'); return; }
+  if (veh) { veh.dispose(); veh = null; plane = null; model = null; }
+  service.reset(); resetOrdnance(scene);
   snd.init(); applySettings();
   fx.infAmmo = C.infAmmo; fx.invuln = C.invuln;
   const spec = AIRCRAFT.find(a => a.id === C.ac), ap = W.airports.get(C.apt);
@@ -342,7 +442,7 @@ async function startFlight() {
   }
   if (C.mission !== 'free') {
     if (!spec.weapons) toast('This aircraft is unarmed — evade!', 4);
-    combat.setupMission(C.mission, { bandits: C.bandits, difficulty: +C.difficulty, enemyType: C.enemyType }, AIRCRAFT);
+    combat.setupMission(C.mission === 'battle' ? 'dogfight' : C.mission, { bandits: C.bandits, difficulty: +C.difficulty, enemyType: C.enemyType }, AIRCRAFT);
   } else toast(`${aptLabel(C.apt).split(' — ')[0]} RWY ${end === 1 ? rw.id1 : rw.id2} · wind ${String(C.windDir).padStart(3, '0')}/${C.windSpd} kt`, 4);
   $('loading').classList.remove('show');
   state = 'fly'; flightStart = performance.now(); callouts = {}; crashT = 0;
@@ -364,6 +464,26 @@ addEventListener('keydown', e => {
   if (e.code === 'Escape') { if (state === 'fly') pause(); else if (state === 'paused') resume(); else if (menuFromPause) backToFlight(); return; }
   if (state !== 'fly' || !plane) return;
   const pl = plane, sp = pl.spec;
+  if (e.code === 'KeyO') { service.request(pl, e.shiftKey); return; }
+  if (e.code === 'Period') { service.cycleWarp(); return; }
+  if (pl.isVehicle) {
+    if (pl.crashed) return;
+    if (pl.key(e, combat)) return;
+    switch (e.code) {
+      case 'Tab': cycleView(); break;
+      case 'Digit1': setView('cockpit'); break; case 'Digit2': setView('chase'); break; case 'Digit3': setView('orbit'); break; case 'Digit4': setView('flyby'); break; case 'Digit5': setView('tower'); break;
+      case 'KeyH': hudOn = !hudOn; break;
+      case 'KeyM': mapOn = !mapOn; break;
+      case 'KeyL': lightsOn = !lightsOn; toast('Lights ' + (lightsOn ? 'on' : 'off')); break;
+      case 'KeyT': combat.cycleTarget(); if (combat.sel) toast('Target: ' + combat.sel.name); break;
+      case 'KeyU': combat.designate(); break;
+      case 'KeyZ': zoomLevel = ZOOMS[(ZOOMS.indexOf(zoomLevel) + 1) % ZOOMS.length]; toast('Zoom ' + zoomLevel + '×', 1); break;
+      case 'KeyK': { const r = pl.cycleRange(combat); toast((pl.cls === 'sub' ? 'Sonar' : 'Radar') + ' display ' + (r >= 10000 ? (r / 1852).toFixed(0) + ' nm' : (r / 1000).toFixed(0) + ' km'), 1.2); break; }
+      case 'KeyJ': pipOn = !pipOn; toast('Target camera ' + (pipOn ? 'on' : 'off'), 1.2); break;
+      case 'KeyE': if (pl.cls === 'car' || pl.cls === 'tank') { pl.engOff = !pl.engOff; toast('Engine ' + (pl.engOff ? 'off' : 'started')); } break;
+    }
+    return;
+  }
   switch (e.code) {
     case 'KeyG': if (!sp.geo.gear.retract) toast('Fixed landing gear'); else if (pl.wow && pl.gearDown) toast('Gear lever locked — weight on wheels'); else { pl.gearDown = !pl.gearDown; toast('Gear ' + (pl.gearDown ? 'down' : 'up')); snd.play('gear'); } break;
     case 'KeyF': { const n = sp.aero.flaps.length - 1; if (!n) { toast('No flaps'); break; } pl.flapIdx = Math.min(n, pl.flapIdx + 1); toast('Flaps ' + (sp.aero.flapNames ? sp.aero.flapNames[pl.flapIdx] : sp.aero.flaps[pl.flapIdx] + '°')); break; }
@@ -406,7 +526,7 @@ addEventListener('mousemove', e => {
   mouse.x = e.clientX / innerWidth * 2 - 1; mouse.y = e.clientY / innerHeight * 2 - 1;
   if (mouse.down && state === 'fly' && !(S.mouseYoke && S.scheme === 'advanced')) {
     const dx = e.clientX - mouse.lx, dy = e.clientY - mouse.ly; mouse.lx = e.clientX; mouse.ly = e.clientY;
-    if (view === 'cockpit') { look.yaw = clamp(look.yaw - dx * 0.005, -2.6, 2.6); look.pitch = clamp(look.pitch - dy * 0.005, -1.2, 1.3); }
+    if (view === 'cockpit') { look.yaw = plane && plane.isVehicle ? look.yaw - dx * 0.004 / zoomCur : clamp(look.yaw - dx * 0.005, -2.6, 2.6); look.pitch = clamp(look.pitch - dy * (plane && plane.isVehicle ? 0.004 / zoomCur : 0.005), -1.2, 1.3); }
     else { look.oyaw -= dx * 0.006; look.opitch = clamp(look.opitch + dy * 0.005, -1.4, 1.4); }
   }
 });
@@ -547,7 +667,10 @@ function updateCamera(dt) {
   m.root.visible = true;
   const near = view === 'cockpit' ? 0.04 : 0.3;
   if (camera.near !== near) { camera.near = near; camera.updateProjectionMatrix(); }
-  if (view === 'cockpit') {
+  if (view === 'cockpit' && pl.isVehicle) {
+    camState.scopeUp = pl.viewPoint(camera.position, camera.quaternion, look);
+    camera.up.set(0, 1, 0);
+  } else if (view === 'cockpit') {
     camera.position.copy(m.eye).applyQuaternion(pl.q).add(pl.pos);
     _q.setFromEuler(_e.set(look.pitch, look.yaw, 0, 'YXZ'));
     camera.quaternion.copy(pl.q).multiply(_q);
@@ -588,8 +711,13 @@ function updateCamera(dt) {
     const d = camera.position.distanceTo(pl.pos); camera.fov = clamp(2 * Math.atan(rad * 6 / Math.max(d, 1)) / D2R, 1.5, +S.fov); camera.updateProjectionMatrix();
   }
   // keep camera above ground
-  const gh = W.heightLocal(camera.position.x, camera.position.z) + 1.5;
-  if (view !== 'cockpit' && camera.position.y < gh) camera.position.y = gh;
+  if (pl.isVehicle && pl.cls === 'sub' && pl.depth > 6 && view !== 'cockpit' && view !== 'tower') {   // follow the boat under water
+    const g = W.toGeo(camera.position.x, camera.position.z), bed = W.rawElev(g.lat, g.lon) + 3;
+    camera.position.y = clamp(camera.position.y, bed, W.SEA - 1.5);
+  } else {
+    const gh = W.heightLocal(camera.position.x, camera.position.z) + (pl.isVehicle && pl.cls !== 'ship' ? 0.8 : 1.5);
+    if (view !== 'cockpit' && camera.position.y < gh) camera.position.y = gh;
+  }
   // blast shake: combat.shakeAt() falls off with distance from the camera
   const sk = combat.shakeAt(camera.position);
   if (sk > 0.001) {
@@ -646,7 +774,7 @@ W.setFx({
   splinter: (p, h) => { const v = new THREE.Vector3(); for (let i = 0; i < 14; i++) { v.set((Math.random() - 0.5) * 12, Math.random() * 8, (Math.random() - 0.5) * 12); combat.smoke.emit(p, v, 1.5 + Math.random(), 0.4, 1.2, [0.25, 0.4, 0.2, 0.9], [0.35, 0.3, 0.2, 0], 1.5, -6); } },
 });
 { // weapons knock down buildings and trees too
-  window.__fs = { combat, get plane() { return plane; }, get model() { return model; }, camera, W, look, setView: v => setView(v) };   // console debugging handle
+  window.__fs = { combat, service, get plane() { return plane; }, get model() { return model; }, camera, W, look, setView: v => setView(v) };   // console debugging handle
   const ex = combat.explosion.bind(combat);
   combat.explosion = (p, size = 1, sound = true) => { ex(p, size, sound); W.blast(p, 14 * size); };
 }
@@ -762,7 +890,9 @@ $('endMenu').addEventListener('click', () => { $('end').classList.remove('show')
 $('endCont').addEventListener('click', () => { $('end').classList.remove('show'); state = 'fly'; });
 function exitToMenu() {
   state = 'menu'; menuFromPause = false; $('pause').classList.remove('show'); $('backBtn').style.display = 'none'; $('menu').classList.add('show'); $('ap').style.display = 'none';
-  if (model) scene.remove(model.root); plane = null; model = null; combat.reset(); combat.player = null; shadow.visible = false; $('hint').textContent = '';
+  if (veh) { veh.dispose(); veh = null; } else if (model) scene.remove(model.root);
+  plane = null; model = null; combat.reset(); combat.player = null; shadow.visible = false; $('hint').textContent = '';
+  service.reset(); resetOrdnance(scene);
   menuOrigin();
 }
 function showEnd(title, text, cont) {
@@ -772,10 +902,31 @@ function showEnd(title, text, cont) {
 
 // ---------------- main loop ----------------
 let last = performance.now(), simTime = 0, frames = 0;
+const _camDir = new THREE.Vector3();
 function frame(t) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (t - last) / 1000); last = t;
-  if (state === 'fly' && plane) {
+  if (state === 'fly' && plane && plane.isVehicle) {
+    const pl = plane;
+    camera.getWorldDirection(_camDir);
+    pl.step(dt, keys, { crashes: S.crashes, fuelUse: S.fuelUse, cs: combat, camDir: _camDir, view, firing: keys.has('Space') && pl.cls !== 'sub' });
+    service.update(dt, pl);
+    updateOrdnance(dt, combat, pl);
+    combat.update(dt);
+    firing = pl.firingNow;
+    for (const ev of pl.events) if (ev === 'crash') { combat.explosion(pl.pos.clone().add(new THREE.Vector3(0, pl.model.hgt * 0.5, 0)), Math.min(4, 1 + Math.cbrt(pl.spec.mass) / 40)); crashT = performance.now(); }
+    pl.events.length = 0;
+    W.env.shadowFocus = pl.pos; W.env.shadowRadius = Math.max(8, model.radius * 1.25);
+    if (Math.hypot(pl.pos.x, pl.pos.z) > 12000) {
+      const gg = W.toGeo(pl.pos.x, pl.pos.z), dx = pl.pos.x, dz = pl.pos.z;
+      W.setOrigin(gg.lat, gg.lon);
+      pl.shift(dx, dz); camera.position.x -= dx; camera.position.z -= dz;
+      if (camState.flyby) { camState.flyby.x -= dx; camState.flyby.z -= dz; }
+      W.shiftMovers(dx, dz); combat.shift(dx, dz); service.shift(dx, dz); shiftOrdnance(dx, dz);
+    }
+    if (pl.crashed && crashT && performance.now() - crashT > 3500 && !endShown) showEnd(pl.cls === 'ship' || pl.cls === 'sub' ? 'Lost' : 'Destroyed', `${pl.crashCause}. Time ${((performance.now() - flightStart) / 60000).toFixed(1)} min, ${combat.kills || 0} kills.`, false);
+    if (combat.done && !combat.doneShown) { combat.doneShown = true; setTimeout(() => { if (state === 'fly') { state = 'end'; showEnd('Battle won', `All ${combat.kills} enemies destroyed in ${((performance.now() - flightStart) / 60000).toFixed(1)} minutes.`, true); } }, 2500); }
+  } else if (state === 'fly' && plane) {
     const inp = readInput(dt);
     const pl = plane;
     // autothrottle
@@ -792,6 +943,7 @@ function frame(t) {
     if (!pl.crashed) syncModel(dt);
     if (firing && pl.spec.weapons && !pl.crashed) firing = combat.playerGun(dt); else firing = false;
     combat.update(dt);
+    service.update(dt, pl);
     const warn = gpws(dt);
     pl._warn = warn;
     // floating origin
@@ -800,7 +952,7 @@ function frame(t) {
       W.setOrigin(gg.lat, gg.lon);
       pl.pos.x = 0; pl.pos.z = 0; camera.position.x -= dx; camera.position.z -= dz;
       if (camState.flyby) { camState.flyby.x -= dx; camState.flyby.z -= dz; }
-      W.shiftMovers(dx, dz); combat.shift(dx, dz);
+      W.shiftMovers(dx, dz); combat.shift(dx, dz); service.shift(dx, dz);
     }
     if (pl.crashed && crashT && performance.now() - crashT > 2500 && !endShown) {
       const mins = ((performance.now() - flightStart) / 60000).toFixed(1);
@@ -816,9 +968,12 @@ function frame(t) {
   unapplyZoom();
   if (state !== 'paused' && !(menuFromPause && state !== 'fly')) updateCamera(dt);
   if (plane && state === 'fly') applyZoom(dt);
-  if (plane) combat.look = view === 'cockpit' ? new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion) : null;
-  W.update(state === 'paused' || menuFromPause ? 0 : dt, camera, { agl: plane ? plane.agl : 1000, buildings: S.buildings, trees: S.trees });
-  if (plane) hud.draw({ plane, camera, combat, combatOn: !!(C.mission !== 'free' || plane.spec.mil), view, units: S.units, hudOn, mapOn, panel: S.panel, cockpit3d: S.cockpit3d, hudAlways: S.hudAlways, scheme: S.scheme, agl: plane.agl, pullUp: plane._warn?.pullUp, gearWarn: plane._warn?.gearWarn });
+  if (plane) combat.look = view === 'cockpit' || plane.isVehicle ? new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion) : null;
+  W.update(state === 'paused' || menuFromPause ? 0 : dt, camera, { agl: plane ? (plane.isVehicle ? Math.max(2, camera.position.y - W.heightLocal(camera.position.x, camera.position.z)) : plane.agl) : 1000, buildings: S.buildings, trees: S.trees });
+  const underwater = !!plane && camera.position.y < W.SEA - 0.4;
+  if (underwater) { scene.fog.density = 0.012; scene.fog.color.setRGB(0.03, 0.16, 0.2).multiplyScalar(0.3 + 0.7 * W.env.day); }
+  if (plane) hud.draw({ plane, camera, combat, combatOn: !!(C.mission !== 'free' || plane.spec.mil), view, units: S.units, hudOn, mapOn, panel: S.panel, cockpit3d: S.cockpit3d, hudAlways: S.hudAlways, scheme: S.scheme, agl: plane.agl, pullUp: plane._warn?.pullUp, gearWarn: plane._warn?.gearWarn,
+    service: service.status(plane), mapMarks: service.marks(), torpedoes: ordnanceList(), underwater, scopeUp: camState.scopeUp !== false });
   else { hud.h.clearRect(0, 0, hud.hc.width, hud.hc.height); $('panel').style.display = 'none'; $('map').style.display = 'none'; }
   snd.update({ plane, view, combat, combatOn: !!plane, firing, paused: state !== 'fly' });
   $('toast').style.opacity = performance.now() < toastT ? 1 : 0;

@@ -374,10 +374,10 @@ function scatterTrees(t, els, ctx) {
 // ---------------- tiles ----------------
 async function fetchOSM(t) {
   const bb = `${t.s},${t.w},${t.n},${t.e}`;
-  const q = `[out:json][timeout:40];(way["building"](${bb});way["building:part"](${bb});relation["building"](${bb});relation["building:part"](${bb});way["aeroway"="hangar"](${bb});way["railway"~"^(rail|light_rail|tram)$"]["tunnel"!="yes"]["service"!~"."](${bb});way["highway"~"^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|motorway_link|trunk_link|primary_link)$"](${bb}););out geom qt;` +
+  const q = `[out:json][timeout:40];(way["building"](${bb});way["building:part"](${bb});relation["building"](${bb});relation["building:part"](${bb});way["aeroway"="hangar"](${bb});nwr["amenity"="fuel"](${bb});way["railway"~"^(rail|light_rail|tram)$"]["tunnel"!="yes"]["service"!~"."](${bb});way["highway"~"^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|motorway_link|trunk_link|primary_link)$"](${bb}););out geom qt;` +
     `(way["landuse"~"^(forest|residential)$"](${bb});way["natural"~"^(wood|tree_row|scrub)$"](${bb});way["leisure"~"^(park|garden)$"](${bb});node["natural"="tree"](${bb}););out geom qt;`;
   // cached responses make revisited areas appear instantly and spare the public servers
-  const key = 'https://osm-cache.local/v4?' + encodeURIComponent(bb);
+  const key = 'https://osm-cache.local/v5?' + encodeURIComponent(bb);
   let cache = null;
   try { cache = await caches.open('fs-osm'); const hit = await cache.match(key); if (hit) return hit.json(); } catch (e) { cache = null; }
   const url = OVERPASS[osmFail % OVERPASS.length];
@@ -411,7 +411,15 @@ function buildBTile(t, els) {
   if (!atlas) { makeAtlas(); wallMat.map = atlas; bUni.uWin.value = winAtlas; wallMat.needsUpdate = true; doorMat = makeDoorMat(); }
   const ctx = tileCtx(t);
   const Wl = new Acc(true), Rf = new Acc(false), Dr = { p: [], n: [], uv: [] };
-  t.blds = []; t.roads = []; t.rails = []; t.group = new THREE.Group();
+  t.blds = []; t.roads = []; t.rails = []; t.fuel = []; t.group = new THREE.Group();
+  for (const el of els) { // petrol stations (nodes, or the centre of the forecourt outline)
+    const tg = el.tags; if (!tg || tg.amenity !== 'fuel') continue;
+    let la = el.lat, lo = el.lon;
+    if (la == null && el.geometry && el.geometry.length) { la = 0; lo = 0; for (const n of el.geometry) { la += n.lat; lo += n.lon; } la /= el.geometry.length; lo /= el.geometry.length; }
+    if (la == null && el.bounds) { la = (el.bounds.minlat + el.bounds.maxlat) / 2; lo = (el.bounds.minlon + el.bounds.maxlon) / 2; }
+    if (la == null || la > t.n || la <= t.s || lo < t.w || lo >= t.e) continue;
+    const p = ctx.local(la, lo); t.fuel.push({ x: p[0], z: p[1], name: tg.name || tg.brand || '' });
+  }
   const seen = new Set();
   const owned = g => { const c0 = g[0]; return !(c0.lat > t.n || c0.lat <= t.s || c0.lon < t.w || c0.lon >= t.e); }; // a building belongs to the tile holding its first node
   const ringPts = g => { const pts = []; for (let i = 0; i < g.length - 1; i++) pts.push(ctx.local(g[i].lat, g[i].lon)); return pts; };
@@ -569,6 +577,25 @@ export function groundVehicles(p, range) {
   for (const c of cars) if (!c.dead && c.wx != null) { const dx = c.wx - p.x, dz = c.wz - p.z; if (dx * dx + dz * dz < r2) out.push(c); }
   for (const tr of trains) if (!tr.dead && tr.wx != null) { const dx = tr.wx - p.x, dz = tr.wz - p.z; if (dx * dx + dz * dz < r2) out.push(tr); }
   return out;
+}
+// Petrol stations near a point (world coordinates), from the OSM amenity=fuel tags.
+export function fuelStations(p, range) {
+  const out = [];
+  for (const t of bTiles.values()) if (t.st === 2 && t.fuel) for (const s of t.fuel) { const x = t.ax + s.x, z = t.az + s.z; if (Math.hypot(x - p.x, z - p.z) < range) out.push({ x, z, name: s.name }); }
+  return out;
+}
+// Wider search when no loaded building tile holds a station: ask Overpass for fuel stations around a point.
+export async function fuelStationsOnline(lat, lon, radius = 20000) {
+  const q = `[out:json][timeout:25];nwr["amenity"="fuel"](around:${Math.round(radius)},${lat.toFixed(5)},${lon.toFixed(5)});out center 60;`;
+  for (let i = 0; i < OVERPASS.length; i++) {
+    try {
+      const r = await fetch(OVERPASS[(osmFail + i) % OVERPASS.length], { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+      if (!r.ok) continue;
+      const js = await r.json();
+      return (js.elements || []).map(e => ({ lat: e.lat ?? e.center?.lat, lon: e.lon ?? e.center?.lon, name: (e.tags && (e.tags.name || e.tags.brand)) || '' })).filter(e => e.lat != null);
+    } catch (e) { /* try the next server */ }
+  }
+  return null;
 }
 export function vehicleName(c) { return c.n ? (c.tram ? 'Tram' : c.freight ? 'Freight train' : 'Train') : { sedan: 'Car', hatch: 'Car', suv: 'SUV', pickup: 'Pickup', van: 'Van', bus: 'Bus', boxtruck: 'Truck', semi: 'Semi truck' }[c.type] || 'Vehicle'; }
 export function hitVehicle(c, dmg = 1) {

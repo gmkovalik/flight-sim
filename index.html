@@ -178,7 +178,7 @@ kbd{display:inline-block;min-width:26px;height:24px;line-height:22px;text-align:
   <div class="head">
     <div class="title">Flight<b>Sim</b></div>
     <div class="tabs" role="tablist">
-      <button data-tab="aircraft" class="on">Aircraft</button>
+      <button data-tab="aircraft" class="on">Vehicle</button>
       <button data-tab="location">Location &amp; weather</button>
       <button data-tab="mission">Mission</button>
       <button data-tab="settings">Settings</button>
@@ -234,11 +234,12 @@ kbd{display:inline-block;min-width:26px;height:24px;line-height:22px;text-align:
   <div class="page" id="p-mission">
     <div class="grid2">
       <fieldset class="box"><legend>Mission type</legend>
-        <div class="row"><label><input type="radio" name="mission" value="free" checked>Free flight</label></div>
+        <div class="row"><label><input type="radio" name="mission" value="free" checked>Free mode: fly, drive or sail anywhere</label></div>
+        <div class="row"><label><input type="radio" name="mission" value="battle">Battle: a fight matched to your vehicle or aircraft</label></div>
         <div class="row"><label><input type="radio" name="mission" value="dogfight">Air combat, bandits inbound</label></div>
         <div class="row"><label><input type="radio" name="mission" value="strike">Ground strike, armour column and SAM site</label></div>
         <div class="row"><label><input type="radio" name="mission" value="naval">Naval strike, warships off the coast</label></div>
-        <p class="desc">Combat missions need a military aircraft with weapons. Airliners and light aircraft fly the same missions unarmed.</p>
+        <p class="desc">Battle for vehicles: tanks and Humvees meet an armour company or an enemy patrol, warships meet a surface group (plus fighters for the destroyer), and the submarine hunts an escorted convoy. Every mission other than Free is a battle for vehicles. Combat missions need a military aircraft with weapons; unarmed craft must evade.</p>
       </fieldset>
       <fieldset class="box"><legend>Opposition</legend>
         <div class="row"><label for="bandits">Bandits</label><input type="range" id="bandits" min="1" max="8" value="2"><span id="banditsV">2</span></div>

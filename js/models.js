@@ -1508,3 +1508,6 @@ export function buildVehicle(kind) {
   }
   return new THREE.Mesh(merge(P), vcMat);
 }
+
+// shared helpers for vehmodels.js
+export { box, colorize, cylG, sphG, profG, wheelSet, vcMat, merge, CARS };

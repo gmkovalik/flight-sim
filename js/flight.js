@@ -103,7 +103,7 @@ export class Plane {
     // --- engines
     const thr = clamp(this.thr, 0, eg.ab ? 1.15 : 1);
     const idle = eg.type === 'piston' ? 0.25 : 0.22;
-    const tgt = this.fuel > 0 && this.damageEng > 0 ? idle + (1 - idle) * Math.min(thr, 1) : 0;
+    const tgt = this.fuel > 0 && this.damageEng > 0 && !this.engOff ? idle + (1 - idle) * Math.min(thr, 1) : 0;
     const spool = eg.spool || 1.2;
     this.n1 += (tgt - this.n1) * Math.min(1, dt / (tgt > this.n1 ? spool : spool * 0.7));
     this.abPos += clamp((eg.ab && thr > 1.005 && this.fuel > 0 ? (thr - 1) / 0.15 : 0) - this.abPos, -dt * 2, dt * 1.2);
