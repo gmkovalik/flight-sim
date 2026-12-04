@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { carGeometries, CAR_TYPES, trainGeometries } from './models.js';
+import { landmarkCovers } from './landmarks.js';
 import { origin, toLocal, lon2tx, lat2ty, ty2lat, tx2lon, heightAt, groundInfo, loadElev, env, runwaysNear } from './world.js';
 
 const D2R = Math.PI / 180, MPD = 6378137 * D2R, BZ = 15;
@@ -474,6 +475,10 @@ function buildBTile(t, els) {
   }
   // An outline that has parts inside it is drawn by its parts only (otherwise it would hide them in a box)
   const pc = parts.map(p => { let x = 0, z = 0; for (const q of p.pts) { x += q[0]; z += q[1]; } return [x / p.pts.length, z / p.pts.length]; });
+  // a famous landmark modelled in landmarks.js replaces whatever OSM has at its spot
+  const covered = r => { let x = 0, z = 0; for (const q of r.pts) { x += q[0]; z += q[1]; } const g = ctx.geo(x / r.pts.length, z / r.pts.length); return landmarkCovers(g.lat, g.lon); };
+  for (let i = parts.length - 1; i >= 0; i--) if (covered(parts[i])) { parts.splice(i, 1); pc.splice(i, 1); }
+  for (let i = outlines.length - 1; i >= 0; i--) if (covered(outlines[i])) outlines.splice(i, 1);
   for (const o of outlines) {
     let hasPart = false;
     for (const c of pc) if (inPoly(c[0], c[1], o.pts)) { hasPart = true; break; }

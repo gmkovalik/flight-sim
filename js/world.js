@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { buildShip, SHIP_TYPES, carGeometry, glowTex } from './models.js';
 import { AIRPORT_MAP } from './data.js';
 import * as OSM from './osm.js';
+import { initLandmarks, updateLandmarks } from './landmarks.js';
 
 export const R_EARTH = 6378137;
 const D2R = Math.PI / 180, MPD = R_EARTH * D2R;
@@ -799,6 +800,7 @@ export function init(sc) {
   terrainGroup = new THREE.Group(); scene.add(terrainGroup);
   rwGroup = new THREE.Group(); scene.add(rwGroup);
   OSM.initOsm(scene);
+  initLandmarks(scene);
   shipGroup = new THREE.Group(); scene.add(shipGroup);
   cloudGroup = new THREE.Group(); scene.add(cloudGroup);
   scene.fog = new THREE.FogExp2(0xbcd2e6, 0.00002);
@@ -838,6 +840,7 @@ export function update(dt, camera, opts) {
   updateTerrain(cp, now);
   updateRunways(cp);
   OSM.updateOsm(dt, cp, { agl: opts.agl, buildings: opts.buildings, trees: opts.trees, toGeo }, performance.now());
+  updateLandmarks(cp, toGeo, opts.buildings !== false);
   updateShips(dt, cp, now);
   updateTraffic(dt, cp);
   updateClouds(cp);

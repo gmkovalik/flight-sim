@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import * as W from './world.js';
 import { Airport, doorOf } from './airport.js';
 import { GroundService } from './groundsvc.js';
+import { landmarkById } from './landmarks.js';
 
 const D2R = Math.PI / 180, KT = 0.514444, FT = 0.3048, NM = 1852;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -25,7 +26,12 @@ export function parseWaypoint(txt) {
   let lat, lon, name;
   const ll = /^(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)$/.exec(id);
   if (ll) { lat = +ll[1]; lon = +ll[2]; name = `${lat.toFixed(2)},${lon.toFixed(2)}`; }
-  else { const ap = W.airports.get(id.toUpperCase()); if (!ap) return null; lat = ap.lat; lon = ap.lon; name = id.toUpperCase(); }
+  else {
+    const ap = W.airports.get(id.toUpperCase()), lm = !ap && landmarkById(id);
+    if (ap) { lat = ap.lat; lon = ap.lon; name = id.toUpperCase(); }
+    else if (lm) { lat = lm.lat; lon = lm.lon; name = lm.id; }
+    else return null;
+  }
   return { name, lat, lon, alt: alt ? +alt || 0 : 0 };
 }
 

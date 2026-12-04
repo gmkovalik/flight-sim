@@ -78,6 +78,27 @@ up with the outside view. While an airliner boards or unloads at a gate, its car
 container loader on wide-bodies) drive up, and baggage trains loop around the aircraft, stopping at the loaders
 while bags ride up the belt. The *Dreamliner to Hawaii* mission (SFO to Honolulu) shows all of it.
 
+**Landmarks:** famous places are modelled by hand and stand where they really are. They are fitted to their
+OpenStreetMap footprints, and the generic buildings underneath them are left out. Most of them light up at night.
+- Rome: the Colosseum, St Peter's Basilica and Square, the Pantheon, the Vittoriano, Castel Sant'Angelo.
+- Paris: the Eiffel Tower, the Arc de Triomphe, Notre-Dame, the Louvre Pyramid, Sacré-Cœur.
+- London: Big Ben, the London Eye, Tower Bridge.
+- New York: the Statue of Liberty, the Empire State Building.
+- San Francisco: the Golden Gate Bridge.
+- Sydney: the Opera House, the Harbour Bridge.
+- Elsewhere: the Leaning Tower of Pisa, the Giza pyramids and Sphinx, the Burj Khalifa, the Taj Mahal, Christ the
+  Redeemer, the Space Needle, the CN Tower, the Brandenburg Gate, the Sagrada Família.
+
+Mission waypoints accept a landmark name (e.g. `COLOSSEUM 1500`). Ready-made tours:
+- *Paris to Rome*: an A320 from CDG to Fiumicino.
+- *Rome sightseeing*.
+- *Paris by night*.
+- *Thames run*.
+- *Hudson River tour*.
+- *Under the Golden Gate*.
+- *The Pyramids*.
+- *Sydney Harbour*.
+
 **Mission designer:** *My missions* lets you build your own: aircraft, departure airport and start (gate, runway,
 final, in the air), destination, passengers and cargo, waypoints, the end condition (park at a gate, land, reach
 the runway), time of day, weather, wind, a time limit and a callsign. Missions are saved in the browser and can be
