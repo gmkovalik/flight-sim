@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import * as W from './world.js';
 import { buildShip, SHIP_TYPES, buildAircraft, buildVehicle } from './models.js';
 import { buildCar, buildHumvee, buildTank, buildTechnical, buildSubmarine, buildServiceTruck } from './vehmodels.js';
+import { buildInterior } from './interiors.js';
 
 const D2R = Math.PI / 180, KT = 0.514444, G = 9.80665;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -30,19 +31,19 @@ export const VEHICLES = [
   { id: 'v_m1', cat: 'Armour', cls: 'tank', name: 'M1A2 Abrams', body: 'tank', style: 'm1', paint: '#a38f68', mil: true, mass: 66800, power: 1120, vmax: 18.6, vrev: 11, cda: 6, crr: 0.03, grip: 0.75, fuel: 1500, fuelName: 'JP-8', bsfc: 0.38, idle: 0.0085, armor: 7, crew: '4', turbine: true,
     weapons: { gun: { name: 'M256 120 mm', rounds: 42, rps: 1 / 6, vel: 1650, dmg: 170, spread: 0.0004, he: 0.9, shell: true, range: 4000 }, mg: { name: 'M240 7.62 mm coax', rounds: 10800, rps: 12, vel: 850, dmg: 4, spread: 0.004, range: 1100 }, missiles: [], bombs: null }, flares: 24, smoke: true,
     desc: 'Main battle tank. 1,500 hp AGT1500 gas turbine (thirsty: about 1,900 litres for 400 km), governed to 67 km/h. 120 mm smoothbore with a laser-rangefinder fire-control computer, coaxial machine gun, smoke grenades.' },
-  { id: 'v_ddg', cat: 'Ships', cls: 'ship', hull: 'destroyer', name: 'Arleigh Burke-class destroyer', mil: true, mass: 9.2e6, power: 78000, vmax: 15.9, tau: 45, turnR: 460, fuel: 1.3e6, fuelName: 'F-76 marine diesel', burnFull: 5, hotel: 0.15, armor: 10, crew: '330', turbine: true, ciws: true,
+  { id: 'v_ddg', cat: 'Ships', cls: 'ship', hull: 'destroyer', name: 'Arleigh Burke-class destroyer', mil: true, mass: 9.2e6, power: 78000, vmax: 16.7, tau: 34, turnR: 460, fuel: 1.3e6, fuelName: 'F-76 marine diesel', burnFull: 5, hotel: 0.15, armor: 10, crew: '330', turbine: true, ciws: true,
     weapons: { gun: { name: 'Mk 45 5-inch/62', rounds: 600, rps: 0.33, vel: 808, dmg: 80, spread: 0.0012, he: 1.6, shell: true, range: 24000 }, missiles: [{ t: 'agm', name: 'RGM-84 Harpoon', n: 8 }, { t: 'radar', name: 'SM-2 Standard', n: 24 }], bombs: null }, flares: 60,
-    desc: 'Guided-missile destroyer, 155 m, four LM2500 gas turbines, 31 knots. 5-inch gun, Harpoon anti-ship and SM-2 air-defence missiles from the vertical launchers, automatic Phalanx CIWS, chaff. Refuels at sea from a fleet oiler (UNREP).' },
-  { id: 'v_pc', cat: 'Ships', cls: 'ship', hull: 'patrol', name: 'Patrol boat (Cyclone-class)', mil: true, mass: 3.3e5, power: 10000, vmax: 18, tau: 14, turnR: 110, fuel: 4e4, fuelName: 'F-76 marine diesel', burnFull: 0.65, hotel: 0.01, armor: 1.8, crew: '28',
+    desc: 'Guided-missile destroyer, 155 m, four LM2500 gas turbines (100,000 shp), more than 30 knots — about 32 at flank speed. 5-inch gun, Harpoon anti-ship and SM-2 air-defence missiles from the vertical launchers, automatic Phalanx CIWS, chaff. Refuels at sea from a fleet oiler (UNREP).' },
+  { id: 'v_pc', cat: 'Ships', cls: 'ship', hull: 'patrol', name: 'Patrol boat (Cyclone-class)', mil: true, mass: 3.3e5, power: 10000, vmax: 18, tau: 10, turnR: 110, fuel: 4e4, fuelName: 'F-76 marine diesel', burnFull: 0.65, hotel: 0.01, armor: 1.8, crew: '28',
     weapons: { gun: { name: 'Mk 38 25 mm', rounds: 900, rps: 3, vel: 1100, dmg: 14, spread: 0.002, he: 0.25, shell: true, range: 4000 }, missiles: [{ t: 'agm', name: 'BGM-176 Griffin', n: 6 }], bombs: null }, flares: 20,
     desc: '45 m coastal patrol ship, four diesels, 35 knots. 25 mm chain gun and Griffin missiles.' },
-  { id: 'v_yacht', cat: 'Ships', cls: 'ship', hull: 'yacht', name: 'Sailing yacht', mass: 9000, power: 40, vmax: 3.7, tau: 12, turnR: 22, fuel: 150, fuelName: 'Diesel', burnFull: 0.0022, hotel: 0, armor: 0.6, crew: '2 + 4',
-    desc: '14 m cruising yacht under its 40 kW auxiliary diesel, 7 knots. Refuel at a fuel dock: stop within 300 m of the shore.' },
-  { id: 'v_box', cat: 'Ships', cls: 'ship', hull: 'container', name: 'Container ship (300 m)', mass: 1.5e8, power: 60000, vmax: 12.3, tau: 420, turnR: 950, fuel: 8e6, fuelName: 'Heavy fuel oil', burnFull: 2.6, hotel: 0.12, armor: 9, crew: '24',
+  { id: 'v_yacht', cat: 'Ships', cls: 'ship', hull: 'yacht', name: 'Sailing yacht', mass: 9000, power: 40, vmax: 4.3, tau: 10, turnR: 22, fuel: 150, fuelName: 'Diesel', burnFull: 0.0022, hotel: 0, armor: 0.6, crew: '2 + 4',
+    desc: '14 m cruising yacht under its 40 kW auxiliary diesel, about 8 knots (its hull speed). Refuel at a fuel dock: stop within 300 m of the shore.' },
+  { id: 'v_box', cat: 'Ships', cls: 'ship', hull: 'container', name: 'Container ship (300 m)', mass: 1.5e8, power: 60000, vmax: 12.6, tau: 380, turnR: 950, fuel: 8e6, fuelName: 'Heavy fuel oil', burnFull: 2.6, hotel: 0.12, armor: 9, crew: '24',
     desc: '14,000 TEU container ship. It takes minutes to gather way and a kilometre and a half to turn. Bunkering within 2 km of the coast.' },
-  { id: 'v_ssn', cat: 'Submarines', cls: 'sub', name: 'Virginia-class attack submarine', mil: true, mass: 7.9e6, power: 30000, vmax: 12.9, vsub: 17.5, tau: 70, turnR: 380, nuclear: true, testDepth: 240, crushDepth: 450, axis: 3.4, armor: 2.5, crew: '135',
+  { id: 'v_ssn', cat: 'Submarines', cls: 'sub', name: 'Virginia-class attack submarine', mil: true, mass: 7.9e6, power: 30000, vmax: 10.3, vsub: 18, tau: 46, turnR: 380, nuclear: true, testDepth: 240, crushDepth: 450, axis: 3.4, armor: 2.5, crew: '135',
     weapons: { gun: null, torp: { name: 'Mk 48 ADCAP', n: 12 }, missiles: [{ t: 'agm', name: 'UGM-84 Harpoon', n: 4 }], bombs: null }, flares: 12,
-    desc: 'Nuclear attack submarine, 115 m, 25 knots surfaced and 34 knots submerged, test depth about 240 m. Mk 48 wire-guided torpedoes, tube-launched Harpoons, noisemakers. Nuclear powered: it never needs fuel.' },
+    desc: 'Nuclear attack submarine, 115 m, 20 knots surfaced (wave-making drag) and 35 knots deep, where it is fastest, test depth about 240 m. Mk 48 wire-guided torpedoes, tube-launched Harpoons, noisemakers. Nuclear powered: it never needs fuel.' },
 ];
 for (const s of VEHICLES) { s.mtow = s.mass; s.eng = { type: s.turbine ? 'turbofan' : 'piston', blades: 2, n: 1 }; s.flares = s.flares || 0; }
 export const VEHICLE_MAP = new Map(VEHICLES.map(v => [v.id, v]));
@@ -101,7 +102,17 @@ export class Vehicle {
     this.tYaw = 0; this.tPitch = 0; this.aimDir = new THREE.Vector3(0, 0, -1); this.reload = 0; this.wsel = spec.weapons && spec.weapons.torp ? 'torp' : 'gun';
     this.fcs = false; this.aligned = false; this.firingNow = false; this.smokeT = 0; this.pingT = 0; this.firedT = 0; this.torpWarn = 0; this.msgT = 0; this.fxT = 0; this.collT = 0; this.waterT = 0;
     this.gear = 'P'; this.rpm = 800;
+    // inside view (key 1): the cabin / driver's station / control room; 'sight' is the gunner's sight or periscope
+    this.interior = buildInterior(spec, this.model); this.inner = 'interior';
+    if (this.interior) { this.model.exterior = [...this.model.root.children]; this.model.root.add(this.interior.group); this.interior.group.visible = false; }
   }
+  get inside() { return !!this.interior && this.inner === 'interior'; }
+  stationName() {
+    if (!this.interior) return this.cls === 'ship' ? 'Bridge' : 'Cockpit view';
+    if (this.inner === 'interior') return this.interior.label;
+    return this.cls === 'sub' ? 'Periscope (photonics mast)' : this.cls === 'tank' ? "Gunner's sight" : 'Roof gunner';
+  }
+  toggleInner() { if (this.interior && this.armed) this.inner = this.inner === 'interior' ? 'sight' : 'interior'; return this.stationName(); }
   get hp() { return this._hp; }
   set hp(v) { const d = this._hp - v; this._hp = d > 0 ? this._hp - d / this.spec.armor : v; }
   get gearH() { return 0; }
@@ -246,7 +257,8 @@ export class Vehicle {
     const s = this.spec, sub = this.cls === 'sub';
     const st = (k('KeyD') || k('ArrowRight') ? 1 : 0) - (k('KeyA') || k('ArrowLeft') ? 1 : 0);
     if (st) this.rud = clamp(this.rud + st * dt * 0.45, -1, 1); else this.rud += clamp(-this.rud, -dt * 0.25, dt * 0.25);
-    const vmax = sub && this.depth > 15 ? s.vsub : s.vmax, engine = !this.engOff && (s.nuclear || this.fuel > 0) && !this.aground;
+    const vmax = sub ? s.vmax + (s.vsub - s.vmax) * clamp((this.depth - 4) / 26, 0, 1) : s.vmax,   // a submarine is fastest deep, clear of wave-making drag
+      engine = !this.engOff && (s.nuclear || this.fuel > 0) && !this.aground;
     const target = engine ? ORDERS[this.order + 3] * vmax : 0;
     this.thr = Math.abs(ORDERS[this.order + 3]);
     const tau = s.tau * (Math.abs(target) < Math.abs(this.v) ? 1.7 : 1);
@@ -316,6 +328,7 @@ export class Vehicle {
       const rel = _v.copy(sel.vel || ZERO).sub(this.vel), aimAt = sel.tgtPos || sel.pos;
       if (aimBallistic(from, aimAt, rel, gun.vel, _v2) != null) { want = _v2; this.fcs = true; }
     }
+    if (!want && ctx.view === 'cockpit' && this.inside) want = _v2.set(-Math.sin(this.tYaw) * Math.cos(this.tPitch), Math.sin(this.tPitch), -Math.cos(this.tYaw) * Math.cos(this.tPitch)).applyQuaternion(this.q);   // driving from inside: the turret holds where it is
     if (!want) { want = _v2.copy(ctx.camDir); if (ctx.view !== 'cockpit') { want.y += 0.1; want.normalize(); } }
     const l = _v.copy(want).applyQuaternion(_q.copy(this.q).invert());
     const yaw = Math.atan2(-l.x, -l.z), pitch = Math.asin(clamp(l.y, -1, 1));
@@ -419,8 +432,11 @@ export class Vehicle {
         const b = this.pos.clone().addScaledVector(f, L * 0.42).addScaledVector(r, s * B * 0.35); b.y = W.SEA + 0.6;
         if (R() < sp / 15) cs.smoke.emit(b, _v.copy(r).multiplyScalar(s * sp * 0.35).add(new THREE.Vector3(0, sp * 0.15, 0)), 2.5, 1.5 * sc, 5 * sc, [1, 1, 1, 0.6], [1, 1, 1, 0], 0.8, -3);
       }
-    } else if (this.cls === 'sub' && this.depth < 40 && Math.abs(this.v) > 2) {
-      const p = this.pos.clone(); p.y = W.SEA + 0.3; cs.smoke.emit(p, ZERO, 6, 3, 10, [0.9, 0.95, 1, 0.25], [1, 1, 1, 0], 0.2, 0);   // surface swirl over a shallow boat
+    } else if (this.cls === 'sub') {
+      if (this.depth < 40 && Math.abs(this.v) > 2) { const p = this.pos.clone(); p.y = W.SEA + 0.3; cs.smoke.emit(p, ZERO, 6, 3, 10, [0.9, 0.95, 1, 0.25], [1, 1, 1, 0], 0.2, 0); }   // surface swirl over a shallow boat
+      const f = fwdOf(this.hdg), sp = Math.abs(this.v) / KT, blow = this.depthOrder === 0 && this.depth > 3;
+      if (sp > 22 - this.depth / 12 && R() < 0.5) { const p = this.pos.clone().addScaledVector(f, -this.model.len * 0.5 - 1).add(new THREE.Vector3((R() - 0.5) * 2.5, (R() - 0.5) * 2.5, 0)); cs.smoke.emit(p, new THREE.Vector3(0, 1.2, 0), 2.5, 0.25, 0.9, [0.85, 0.95, 1, 0.45], [1, 1, 1, 0], 0.6, 1.5); }   // cavitation at the pump-jet
+      if (blow) for (let i = 0; i < 3; i++) { const p = this.pos.clone().addScaledVector(f, (R() - 0.5) * this.model.len * 0.6).add(new THREE.Vector3((R() - 0.5) * 8, this.model.R * 0.6, 0)); cs.smoke.emit(p, new THREE.Vector3(0, 3, 0), 3, 0.5, 1.8, [0.9, 0.97, 1, 0.55], [1, 1, 1, 0], 0.3, 2.5); }   // blowing main ballast
     } else if (this.cls === 'tank' || this.spec.body === 'humvee') {
       if (Math.abs(this.v) > 3 && !this.air) { const p = this.pos.clone().addScaledVector(fwdOf(this.hdg), -this.model.len * 0.5); p.y += 0.6; cs.smoke.emit(p, new THREE.Vector3(0, 1, 0), 3, 2, 8, [0.55, 0.5, 0.42, 0.35], [0.6, 0.56, 0.5, 0], 1.2, 0.5); }
       if (this.cls === 'tank' && this.n1 > 0.3) { const p = this.pos.clone().addScaledVector(fwdOf(this.hdg), -this.model.len * 0.5); p.y += 1.8; cs.smoke.emit(p, new THREE.Vector3(0, 2, 0), 1.5, 0.6, 3, [0.35, 0.35, 0.35, 0.12], [0.5, 0.5, 0.5, 0], 1, 0.5); }
@@ -441,6 +457,7 @@ export class Vehicle {
   // where the camera sits in the 'cockpit' view, and how it is oriented
   viewPoint(outPos, outQ, look) {
     const m = this.model;
+    if (this.inside) { outPos.copy(this.interior.eye).applyQuaternion(this.q).add(this.pos); outQ.copy(this.q).multiply(_q.setFromEuler(_e.set(look.pitch, look.yaw, 0, 'YXZ'))); return true; }
     if (this.cls === 'sub') {
       const scope = this.depth <= 22;   // periscope above the water at periscope depth
       outPos.copy(m.eye).applyQuaternion(this.q).add(this.pos); if (scope) outPos.y = Math.max(outPos.y, W.SEA + 1.6);

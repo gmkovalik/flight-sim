@@ -58,13 +58,16 @@ export class Hud {
   // ---------------- cars, armour, ships and the submarine ----------------
   drawVehicle(c, s, Wd, Hd) {
     const pl = s.plane;
-    if (s.underwater) { const g = c.createLinearGradient(0, 0, 0, Hd); g.addColorStop(0, 'rgba(20,90,110,0.55)'); g.addColorStop(1, 'rgba(2,20,30,0.8)'); c.fillStyle = g; c.fillRect(0, 0, Wd, Hd); }
-    if (s.view === 'cockpit' && pl.cls === 'sub') this.periscope(c, s, Wd, Hd);
+    if (s.underwater) {   // water darkens the edges of the picture (the colour itself comes from the 3D scene)
+      const g = c.createRadialGradient(Wd / 2, Hd / 2, Math.min(Wd, Hd) * 0.35, Wd / 2, Hd / 2, Math.hypot(Wd, Hd) * 0.55); g.addColorStop(0, 'rgba(0,8,12,0)'); g.addColorStop(1, 'rgba(0,8,12,' + Math.min(0.75, 0.45 + (s.camDepth || 0) / 400).toFixed(2) + ')'); c.fillStyle = g; c.fillRect(0, 0, Wd, Hd);
+    }
+    if (s.view === 'cockpit' && pl.cls === 'sub' && !s.inside) this.periscope(c, s, Wd, Hd);
     if (s.hudOn) {
       this.compass(c, pl.heading, Wd);
-      this.vehDash(c, s, Wd, Hd);
+      if (!(s.inside && (pl.cls === 'car' || pl.cls === 'tank'))) this.vehDash(c, s, Wd, Hd);   // inside a car or tank the real gauges take over
       this.vehStrip(c, s, Wd, Hd);
-      if (pl.armed && pl.cls !== 'sub' && !pl.crashed) this.reticle(c, s, Wd, Hd);
+      if (pl.armed && pl.cls !== 'sub' && !pl.crashed && !s.inside) this.reticle(c, s, Wd, Hd);
+      if (s.seaWarp > 1) { c.save(); c.font = BC(18, 700); c.textAlign = 'right'; c.fillStyle = YEL; c.fillText('TIME ×' + s.seaWarp, Wd / 2 - 48, 54); c.restore(); }
     }
     const w = [], blink = Math.floor(performance.now() / 333) % 2 === 0, sp = pl.spec;
     if (s.combat && s.combat.mws > 0) w.push(['MISSILE', RED]);
@@ -78,7 +81,7 @@ export class Hud {
       w.forEach(([txt, col], i) => { const y = 96 + i * 36, tw = c.measureText(txt).width + 36; c.fillStyle = BOX; c.fillRect(Wd / 2 - tw / 2, y - 23, tw, 32); c.fillStyle = col; c.fillRect(Wd / 2 - tw / 2, y + 6, tw, 3); c.globalAlpha = col === RED && !blink ? 0.35 : 1; c.fillText(txt, Wd / 2, y); c.globalAlpha = 1; });
       c.restore();
     }
-    if (s.combatOn) this.targets(c, s, Wd, Hd);
+    if (s.combatOn && (s.hudOn || !s.inside)) this.targets(c, s, Wd, Hd);   // from inside, H hides the target markers too
     if (s.service) this.serviceBox(c, s.service, Wd, Hd);
     this.pc.style.display = 'none';
     this.mc.style.display = s.mapOn ? 'block' : 'none';

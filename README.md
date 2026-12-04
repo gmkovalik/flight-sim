@@ -33,8 +33,19 @@ or command a Virginia-class submarine, in free mode or in a battle matched to th
 | . | Speed up refuelling time ×1 / ×10 / ×60 |
 
 **Vehicles:** W/S drive or engine telegraph, A/D steer or rudder, B hand brake, mouse drag aims the turret,
-Space fires the gun, Enter fires a missile, R switches weapon, C smoke/chaff/noisemakers, 1 gunner sight,
-bridge or periscope. Submarine: ↑/↓ order depth, P periscope depth, Shift+P surface, Space sonar ping, Enter torpedo.
+Space fires the gun, Enter fires a missile, R switches weapon, C smoke/chaff/noisemakers.
+Submarine: ↑/↓ order depth, P periscope depth, Shift+P surface, Space sonar ping, Enter torpedo.
+Ships and the submarine: . sets time compression ×1 / ×2 / ×4 / ×8 (it drops back to ×1 on a threat).
+
+**Inside views (key 1):** cars and the Humvee put you in the driver's seat, with a working speedometer, tachometer
+and steering wheel. The M1 puts you in the driver's station, looking out through the three vision blocks. The
+submarine opens its control room: sonar waterfalls, fire control, the nav chart, ship control and two photonics-mast
+displays. Press 1 again for the Humvee roof gun, the tank gunner's sight or the periscope.
+
+**Speeds:** the destroyer makes about 32 kt and the patrol boat about 35 kt. The container ship makes about 24 kt.
+The Virginia does about 20 kt on the surface and about 35 kt deep, where it doesn't push a bow wave.
+Under water you see the surface from below (Snell's window), shafts of sunlight, drifting particles and the real
+sea bed. The light fades and turns blue with depth.
 
 **Refuelling:** aircraft stop on an airfield, set the parking brake (Shift+B) and idle, then press O: a fuel
 truck (and a weapons loader for military jets) drives up. In the air, O calls a KC-135 boom tanker (F-16, F-22,

@@ -41,7 +41,7 @@ export function buildHumvee(paint = '#8b7d5a') {
     box(0.26, 0.2, 0.22, 0.2, -0.02, 0.25, '#4a4d3a'), box(0.04, 0.2, 0.04, 0, -0.18, 0.55, dk), box(0.12, 0.05, 0.08, 0, -0.27, 0.58, dk)]));
   turret.add(gun);
   const root = new THREE.Group(); root.add(hull, turret);
-  return { root, turret, gun, muzzle: new THREE.Vector3(0, 0.02, -1.5), len: 4.6, wid: 2.2, hgt: 2.6, radius: 2.5, eye: new THREE.Vector3(-0.42, 1.72, 0.05), gunnerEye: new THREE.Vector3(0, 2.75, 0.75) };
+  return { root, turret, gun, muzzle: new THREE.Vector3(0, 0.02, -1.5), len: 4.6, wid: 2.2, hgt: 2.6, radius: 2.5, eye: new THREE.Vector3(-0.42, 1.72, 0.05), gunnerEye: new THREE.Vector3(0, 2.92, 0.95) };
 }
 
 // Main battle tank: hull, turret (yaw) and gun (elevation). style 'm1' angular composite turret, 't72' cast dome.

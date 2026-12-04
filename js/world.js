@@ -737,6 +737,7 @@ function updateClouds(camPos) {
   }
 }
 export function setTime(hour) {
+  if (env.uw) waterLight(0);
   env.hour = hour;
   const el = Math.sin((hour - 6) / 12 * Math.PI) * 62, az = (hour / 24) * 360 - 180 + 180;
   const e = el * D2R, a = (90 + (hour - 6) * 15) * D2R;
@@ -757,6 +758,16 @@ export function setTime(hour) {
   scene.fog.color.copy(hor);
 }
 export function setVisibility(km) { env.vis = km * 1000; }
+// under water the terrain shows only its tile skirts hanging below sea level (the sea bed is drawn separately)
+export function setTerrainVisible(v) { if (terrainGroup) terrainGroup.visible = v; }
+// daylight under water: dimmer with depth (about a third per 30 m) and filtered to blue-green; 0 restores it
+export function waterLight(depth) {
+  if (!(depth > 0)) { if (env.uw) { sun.intensity = env.uw.si; hemi.intensity = env.uw.hi; sun.color.copy(env.uw.sc); hemi.color.copy(env.uw.hc); hemi.groundColor.copy(env.uw.gc); env.uw = null; } return; }
+  if (!env.uw) env.uw = { si: sun.intensity, hi: hemi.intensity, sc: sun.color.clone(), hc: hemi.color.clone(), gc: hemi.groundColor.clone() };
+  const k = Math.exp(-depth / 30);
+  sun.intensity = env.uw.si * k * 0.75; hemi.intensity = env.uw.hi * (0.12 + 0.6 * k);
+  sun.color.setRGB(0.5, 0.88, 1.0); hemi.color.setRGB(0.25, 0.62, 0.75); hemi.groundColor.setRGB(0.02, 0.08, 0.1);
+}
 
 export function init(sc) {
   scene = sc;
