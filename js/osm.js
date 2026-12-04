@@ -510,13 +510,15 @@ async function fetchOSM(t) {
   return js;
 }
 // One Overpass query with mirror failover and a response cache (used for airport layouts).
-export async function overpassQuery(q, key, timeout = 30000, deadline = Date.now() + 60000) {
+export async function overpassQuery(q, key, timeout = 30000, deadline = Date.now() + 60000, sig = null) {
   const ck = 'https://osm-cache.local/q1?' + encodeURIComponent(key);
   let cache = null;
   try { cache = await caches.open('fs-osm'); const hit = await cache.match(ck); if (hit) return hit.json(); } catch (e) { cache = null; }
   let err = new Error('overpass unavailable');
   for (let i = 0; i < OVERPASS.length && Date.now() < deadline; i++) {
+    if (sig && sig.aborted) throw new Error('cancelled');
     const ac = new AbortController(), to = setTimeout(() => ac.abort(), Math.min(timeout, Math.max(1000, deadline - Date.now())));
+    if (sig) sig.addEventListener('abort', () => ac.abort(), { once: true });
     try {
       const r = await fetch(OVERPASS[(osmFail + i) % OVERPASS.length], { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ac.signal });
       if (!r.ok) throw new Error('overpass ' + r.status);
@@ -635,6 +637,96 @@ function disposeBTile(t) {
   if (t.group) { bGroup.remove(t.group); t.group.traverse(o => { if (o.geometry && o.geometry !== treeGeo?.[0] && o.geometry !== treeGeo?.[1]) o.geometry.dispose(); }); }
   cars = cars.filter(c => c.t !== t); trains = trains.filter(c => c.t !== t);
   falling = falling.filter(f => f.t !== t);
+}
+
+// ---------------- distant skyline ----------------
+// The detailed tiles only reach a few kilometres. Tall buildings (30 m and up, or 10+ floors) load from a much lighter
+// query over zoom-12 tiles out to ~20 km, so a city's skyline stands on the horizon. Each piece is grouped by the
+// detailed tile it falls in and hidden as soon as that tile has loaded its own full-detail copy.
+const SZ = 12, skyTiles = new Map();
+let skyActive = 0, skyNext = 0;
+const TALL_H = '^([3-9][0-9]|[1-9][0-9]{2})([.,][0-9]+)?( ?m)?$', TALL_L = '^([1-9][0-9]+)$';
+function makeSkyTile(x, y) {
+  const n = ty2lat(y, SZ), s = ty2lat(y + 1, SZ), w = tx2lon(x, SZ), e = tx2lon(x + 1, SZ);
+  return { x, y, k: x + '/' + y, n, s, w, e, clat: (n + s) / 2, clon: (w + e) / 2, st: 0, subs: [] };
+}
+async function loadSkyTile(t) {
+  t.st = 1; skyActive++;
+  try {
+    await loadElev(12, t.x, t.y, 0);
+    const bb = `${t.s},${t.w},${t.n},${t.e}`, sel = [];
+    for (const k of ['way["building"]', 'way["building:part"]', 'relation["building"]'])
+      sel.push(`${k}["height"~"${TALL_H}"](${bb});`, `${k}["building:levels"~"${TALL_L}"](${bb});`);
+    t.ac = new AbortController();
+    const js = await overpassQuery(`[out:json][timeout:90];(${sel.join('')});out geom qt;`, 'sky1:' + bb, 100000, Date.now() + 200000, t.ac.signal);
+    if (t.st === -1) return;
+    buildSkyTile(t, js.elements || []);
+    t.st = 2;
+  } catch (e) { t.err = String(e); if (t.st !== -1) t.st = 0; skyNext = performance.now() + 8000 + Math.random() * 6000; }
+  finally { skyActive--; }
+}
+function buildSkyTile(t, els) {
+  if (!atlas) { makeAtlas(); wallMat.map = atlas; bUni.uWin.value = winAtlas; wallMat.needsUpdate = true; doorMat = makeDoorMat(); }
+  const ctx = tileCtx(t), seen = new Set(), outlines = [], parts = [];
+  const owned = g => { const c0 = g[0]; return !(c0.lat > t.n || c0.lat <= t.s || c0.lon < t.w || c0.lon >= t.e); };
+  for (const el of els) {
+    if (!el.tags || seen.has(el.type + el.id)) continue; seen.add(el.type + el.id);
+    const tg = el.tags;
+    let geoms = [];
+    if (el.type === 'way' && el.geometry && el.geometry.length >= 4) geoms = [el.geometry];
+    else if (el.type === 'relation') for (const m of el.members || []) if (m.type === 'way' && m.role === 'outer' && m.geometry && m.geometry.length >= 4 && Math.abs(m.geometry[0].lat - m.geometry[m.geometry.length - 1].lat) < 1e-9 && Math.abs(m.geometry[0].lon - m.geometry[m.geometry.length - 1].lon) < 1e-9) geoms.push(m.geometry);
+    geoms.forEach((g, k) => {
+      if (!owned(g)) return;
+      const pts = []; for (let i = 0; i < g.length - 1; i++) pts.push(ctx.local(g[i].lat, g[i].lon));
+      if (pts.length < 3) return;
+      let x = 0, z = 0; for (const q of pts) { x += q[0]; z += q[1]; }
+      const c = [x / pts.length, z / pts.length], geo = ctx.geo(c[0], c[1]);
+      if (landmarkCovers(geo.lat, geo.lon) || (razed.length > 0 && razedAt(geo.lat, geo.lon))) return;
+      const rec = { el: k ? { id: el.id + '_' + k } : el, pts, tg, c, geo };
+      if (tg['building:part'] && tg['building:part'] !== 'no') parts.push(rec); else if (tg.building !== 'no') outlines.push(rec);
+    });
+  }
+  // group by the detailed (zoom-15) tile each building's centre falls in
+  const groups = new Map(), put = (r, tg) => {
+    const k = Math.floor(lon2tx(r.geo.lon, BZ)) + '/' + Math.floor(lat2ty(r.geo.lat, BZ));
+    let s = groups.get(k); if (!s) groups.set(k, s = { k, Wl: new Acc(true), Rf: new Acc(false), blds: [] });
+    addBuilding(s, r.el, r.pts, tg, s.Wl, s.Rf, { p: [], n: [], uv: [] }, ctx);
+  };
+  for (const o of outlines) if (!parts.some(p => inPoly(p.c[0], p.c[1], o.pts))) put(o, o.tg);
+  for (const p of parts) put(p, p.tg.building ? p.tg : Object.assign({ building: 'yes' }, p.tg));
+  t.group = new THREE.Group();
+  for (const s of groups.values()) {
+    if (!s.Wl.count && !s.Rf.count) continue;
+    const g = new THREE.Group(); g.userData.k = s.k;
+    if (s.Wl.count) g.add(s.Wl.mesh(wallMat));
+    if (s.Rf.count) g.add(s.Rf.mesh(roofMat));
+    t.subs.push(g); t.group.add(g);
+  }
+  t.count = outlines.length + parts.length;
+  bGroup.add(t.group); placeSkyTile(t);
+}
+function placeSkyTile(t) { const c = toLocal(t.clat, t.clon); if (t.group) t.group.position.set(c.x, 0, c.z); t.over = origin.ver; }
+function disposeSkyTile(t) {
+  t.st = -1; skyTiles.delete(t.k);
+  if (t.group) { bGroup.remove(t.group); t.group.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+}
+function updateSky(g, agl, now) {
+  const cx = Math.floor(lon2tx(g.lon, SZ)), cy = Math.floor(lat2ty(g.lat, SZ)), want = agl < 20000 ? 2 : 0;
+  const cand = [];
+  for (let dy = -want; dy <= want; dy++) for (let dx = -want; dx <= want; dx++) {
+    const k = (cx + dx) + '/' + (cy + dy);
+    let t = skyTiles.get(k);
+    if (!t) { t = makeSkyTile(cx + dx, cy + dy); skyTiles.set(k, t); }
+    if (t.st === 0) cand.push([dx * dx + dy * dy, t]);
+  }
+  cand.sort((a, b) => a[0] - b[0]);
+  if (cand.length && skyActive < 2 && now > skyNext) { loadSkyTile(cand[0][1]); skyNext = now + 500; }
+  for (const t of [...skyTiles.values()]) {
+    if (Math.abs(t.x - cx) > 3 || Math.abs(t.y - cy) > 3) { if (t.st === 1 && t.ac) t.ac.abort(); disposeSkyTile(t); continue; }
+    if (t.st !== 2) continue;
+    if (t.over !== origin.ver) placeSkyTile(t);
+    for (const s of t.subs) { const d = bTiles.get(s.userData.k); s.visible = !(d && d.st === 2) && !s.userData.razed; }
+  }
 }
 
 // ---------------- road traffic and trains ----------------
@@ -824,7 +916,13 @@ export function obstacleHits(points) {
 export function buildingHit(x, y, z) { const h = obstacleHits([{ x, y, z }]); return h.building; }
 // A nuclear shock front: everything between radius r0 and r1 of p comes down (a few throw debris; the rest just fall)
 const razed = [];   // [lat, lon, r]: flattened areas stay flat when their tiles load again
-export function raze(lat, lon, r) { razed.push([lat, lon, r]); }
+export function raze(lat, lon, r) {
+  razed.push([lat, lon, r]);
+  for (const t of skyTiles.values()) for (const s of t.subs) {   // distant skyline pieces inside the blast go too
+    const [x, y] = s.userData.k.split('/').map(Number), la = ty2lat(y + 0.5, BZ), lo = tx2lon(x + 0.5, BZ);
+    if (Math.hypot((lo - lon) * 111320 * Math.cos(lat * Math.PI / 180), (la - lat) * 110540) < r) s.userData.razed = true;
+  }
+}
 export function razedAt(lat, lon) { for (const [a, o, r] of razed) { const dx = (lon - o) * 111320 * Math.cos(a * Math.PI / 180), dz = (lat - a) * 110540; if (dx * dx + dz * dz < r * r) return true; } return false; }
 export function nukeBlast(p, r0, r1) {
   let nDeb = 0;
@@ -919,8 +1017,9 @@ export function updateOsm(dt, camPos, opts, now) {
   updateCars(dt, camPos);
   const { toGeo } = opts;
   const g = toGeo(camPos.x, camPos.z);
+  updateSky(g, opts.agl, now);
   const cx = Math.floor(lon2tx(g.lon, BZ)), cy = Math.floor(lat2ty(g.lat, BZ));
-  const want = opts.agl < 1500 ? 3 : opts.agl < 5000 ? 2 : opts.agl < 9000 ? 1 : 0;
+  const want =opts.agl < 1500 ? 3 : opts.agl < 5000 ? 2 : opts.agl < 9000 ? 1 : 0;
   const cand = [];
   for (let dy = -want; dy <= want; dy++) for (let dx = -want; dx <= want; dx++) {
     const k = (cx + dx) + '/' + (cy + dy);
@@ -935,4 +1034,4 @@ export function updateOsm(dt, camPos, opts, now) {
 }
 export function shiftOsm(dx, dz) { for (const d of debris) { d.p.x -= dx; d.p.z -= dz; } }
 export function resetOsm() { debris = []; falling = []; collapsing = []; }
-export const osmStats = () => ({ tiles: [...bTiles.values()].filter(t => t.st === 2).length, loading: osmActive, cars: cars.length, trains: trains.length, trees: [...bTiles.values()].reduce((s, t) => s + (t.trees ? t.trees.length : 0), 0) });
+export const osmStats = () => ({ tiles: [...bTiles.values()].filter(t => t.st === 2).length, sky: [...skyTiles.values()].filter(t => t.st === 2).length, skyBlds: [...skyTiles.values()].reduce((s, t) => s + (t.count || 0), 0), skyState: [...skyTiles.values()].map(t => t.k + ':' + t.st + (t.err ? ' ' + t.err : '')).join(' '), loading: osmActive, cars: cars.length, trains: trains.length, trees: [...bTiles.values()].reduce((s, t) => s + (t.trees ? t.trees.length : 0), 0) });

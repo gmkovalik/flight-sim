@@ -143,7 +143,9 @@ building type and the region decide: brick, ashlar stone with arched windows, Ha
 Paris, stucco with green shutters around the Mediterranean, clapboard houses in the Americas, concrete ribbon windows,
 glass curtain walls and towers, apartment balconies, parking decks, and stone for churches. Shops and lobbies line
 the ground floors. Roofs are tiled on slopes and gravel or membrane on flat tops, with lift overruns and plant on big
-roofs. Windows light up at night.
+roofs. Windows light up at night. Full detail loads within a few kilometres. Beyond that, every building of 30 m
+or 10 floors and up loads out to about 20 km, so city skylines (Manhattan, Chicago, Hong Kong...) stand on the
+horizon as you approach.
 
 The full list is in the sim's Help screen.
 
