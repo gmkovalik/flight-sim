@@ -101,7 +101,7 @@ function specRows(a) {
 function vehRows(v) {
   if (v.cls === 'person') {
     const L = C.person || defaultPerson(), s = speeds(L);
-    return [['Type', 'On foot'], ['Walking as', L.sex === 'm' ? 'Man' : 'Woman'], ['Height', (L.height || 1.7).toFixed(2) + ' m'], ['Walking', (s.walk * 3.6).toFixed(1) + ' km/h'], ['Running', (s.run * 3.6).toFixed(1) + ' km/h']];
+    return [['Type', 'On foot'], ['Walking as', 'Man in a black suit'], ['Height', (L.height || 1.7).toFixed(2) + ' m'], ['Walking', (s.walk * 3.6).toFixed(1) + ' km/h'], ['Running', (s.run * 3.6).toFixed(1) + ' km/h']];
   }
   const w = v.weapons, sea = v.cls === 'ship' || v.cls === 'sub';
   const arm = w ? [w.gun ? w.gun.name + ' (' + w.gun.rounds + ')' : null, w.mg ? w.mg.name : null, w.torp ? w.torp.n + ' × ' + w.torp.name : null, ...(w.missiles || []).map(m => m.n + ' × ' + m.name)].filter(Boolean).join(', ') : 'None';
@@ -121,7 +121,7 @@ function selectAc(id) {
   if (!ALL.some(x => x.id === id)) id = 'c172';
   C.ac = id; save(); renderAcList();
   const a = specOf(id), veh = VEHICLE_MAP.has(id), person = a.cls === 'person';
-  if (person) { if (!C.person || C.person.seed !== LOOKS[C.person.sex]?.seed) { C.person = { ...LOOKS[C.person && C.person.sex === 'm' ? 'm' : 'f'] }; save(); } a.look = C.person; syncPersonUI(); }
+  if (person) { if (!C.person || C.person.seed !== LOOKS[C.person.sex]?.seed) { C.person = { ...LOOKS.m }; save(); } a.look = C.person; syncPersonUI(); }
   $('personBox').style.display = person ? '' : 'none';
   $('acName').textContent = a.name;
   $('acSpecs').innerHTML = (veh ? vehRows(a) : specRows(a)).map(r => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('');
@@ -131,7 +131,7 @@ function selectAc(id) {
   preview.set(a);
   updateSummary();
 }
-// the person you walk as: the woman or the man (people.js LOOKS)
+// the person you walk as (people.js LOOKS)
 function syncPersonUI() { if (C.person) $('perSex').value = C.person.sex; }
 $('perSex').addEventListener('change', () => { C.person = { ...LOOKS[$('perSex').value] }; save(); selectAc(C.ac); });
 $('acList').addEventListener('click', e => { const it = e.target.closest('[data-ac]'); if (it) selectAc(it.dataset.ac); });

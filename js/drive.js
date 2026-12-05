@@ -21,7 +21,7 @@ const fmtT = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + 
 // ---------------- vehicle catalogue ----------------
 export const VEHICLES = [
   { id: 'v_walk', cat: 'On foot', cls: 'person', name: 'Walk (on foot)', mass: 70, power: 0.3, vmax: 5, vrev: 1, fuel: 1, fuelName: '', armor: 1, crew: '1',
-    desc: 'Explore a city on foot. You start on the pavement of a street in the town or city the chosen airport serves, with pedestrians walking along the streets. Choose below whether you walk as a woman or a man. W/S walk, A/D turn, hold Shift to run, Space to jump.' },
+    desc: 'Explore a city on foot. You start on the pavement of a street in the town or city the chosen airport serves, with pedestrians walking along the streets. Everyone, you included, is a man in a black suit, white tie and sunglasses. W/S walk, A/D turn, hold Shift to run, Space to jump.' },
   { id: 'v_sedan', cat: 'Cars and trucks', cls: 'car', name: 'Family sedan', body: 'sedan', paint: '#203c78', mass: 1500, power: 150, vmax: 58, vrev: 9, cda: 0.62, crr: 0.012, wheelbase: 2.8, grip: 0.95, fuel: 46, fuelName: 'Petrol', bsfc: 0.26, idle: 0.0002, armor: 1, crew: '1 + 4', gears: 6,
     desc: 'Mid-size saloon, 150 kW petrol engine, six-speed automatic, 60 litre tank. Refuel at real petrol stations from OpenStreetMap (O shows the nearest one).' },
   { id: 'v_suv', cat: 'Cars and trucks', cls: 'car', name: 'SUV', body: 'suv', paint: '#5b5f66', mass: 2100, power: 220, vmax: 55, vrev: 9, cda: 0.95, crr: 0.013, wheelbase: 2.9, grip: 0.9, fuel: 63, fuelName: 'Petrol', bsfc: 0.27, idle: 0.0003, armor: 1.2, crew: '1 + 6', gears: 8,
