@@ -119,7 +119,18 @@ export class Hud {
     const fuelTxt = sp.nuclear ? 'Reactor — unlimited' : (sea && pl.fuel > 5000 ? (pl.fuel / 1000).toFixed(0) + ' t' : Math.round(litres) + ' L') + (rng ? ' · ' + (sea ? Math.round(rng / 1852) + ' nm' : Math.round(rng / 1000) + ' km') : '');
     const fuelCol = !sp.nuclear && pl.fuel < sp.fuel * 0.1 ? AMBER : OK;
     c.textAlign = 'right';
-    if (pl.cls === 'car' || pl.cls === 'tank') {
+    if (pl.cls === 'person') {
+      const sp = pl.model.person.sp, av = Math.abs(pl.v);
+      c.fillStyle = YEL; c.font = BC(20, 700); c.fillText(pl.air ? 'JUMPING' : av < 0.1 ? 'STANDING' : av > sp.walk * 1.45 ? 'RUNNING' : pl.v < 0 ? 'STEPPING BACK' : 'WALKING', x + w - 14, y + 34);
+      c.fillStyle = DIM; c.font = B(11, 500); c.fillText(pl.puffed ? 'OUT OF BREATH' : 'SHIFT TO RUN', x + w - 14, y + 52);
+      bar(y + 92, 'Breath', pl.stamina ?? 1, Math.round((pl.stamina ?? 1) * 100) + '%', pl.puffed ? AMBER : OK);
+      const wk = pl.walked || 0;
+      c.fillStyle = DIM; c.font = B(12, 500); c.textAlign = 'left'; c.fillText('Walked', x + 14, y + 114);
+      c.fillStyle = WHITE; c.font = F(12); c.textAlign = 'right'; c.fillText((met ? (wk < 1000 ? Math.round(wk) + ' m' : (wk / 1000).toFixed(2) + ' km') : (wk < 1609 ? Math.round(wk * 3.281) + ' ft' : (wk / 1609.34).toFixed(2) + ' mi')) + ' · ' + Math.round(wk / (pl.model.person.H * 0.42)) + ' steps', x + w - 12, y + 114);
+      c.fillStyle = WHITE; c.font = B(13, 600); c.textAlign = 'left';
+      let st = pl.street || ''; while (st && c.measureText(st).width > w - 28) st = st.slice(0, -1);
+      c.fillText(st || 'Off the street', x + 14, y + 142);
+    } else if (pl.cls === 'car' || pl.cls === 'tank') {
       c.fillStyle = YEL; c.font = F(26, 700); c.fillText(pl.gear, x + w - 14, y + 44);
       c.fillStyle = DIM; c.font = B(11, 500); c.fillText(pl.engOff ? 'ENGINE OFF' : pl.fuel <= 0 ? 'NO FUEL' : sp.turbine ? 'TURBINE' : 'AUTO', x + w - 14, y + 62);
       bar(y + 92, sp.turbine ? 'N2' : 'RPM', pl.rpm / (sp.turbine ? 3000 : 6500), Math.round(pl.rpm) + (sp.turbine ? '' : ' rpm'), pl.rpm > 5800 ? AMBER : OK);

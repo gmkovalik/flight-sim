@@ -147,6 +147,13 @@ roofs. Windows light up at night. Full detail loads within a few kilometres. Bey
 or 10 floors and up loads out to about 20 km, so city skylines (Manhattan, Chicago, Hong Kong...) stand on the
 horizon as you approach.
 
+**Walking.** Pick *Walk (on foot)* in the vehicle list and choose to walk as a woman or a man. You start on the
+pavement of a named street in the town or city the chosen airport serves. W/S walk, A/D turn, Shift runs until
+you're out of breath, Space jumps. Buildings, deep water and cars block your way. Pedestrians walk the pavements
+near you and scatter from explosions. People have textured skin, clothes and hair, painted faces with modelled
+eyes, nose and ears, and a walking and running gait. Streets near the ground get asphalt, kerbed pavements and
+centre lines.
+
 The full list is in the sim's Help screen.
 
 ## Running it locally

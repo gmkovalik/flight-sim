@@ -555,7 +555,7 @@ function updateRunways(camPos) {
 }
 
 // ---------------- OSM buildings, roads, cars, trees (osm.js) ----------------
-export { buildingHit, obstacleHits, blast, breakTree, breakBuilding, ensureAirportHangars, setFx, osmStats, groundVehicles, vehicleName, hitVehicle, fuelStations, fuelStationsOnline } from './osm.js';
+export { buildingHit, obstacleHits, blast, breakTree, breakBuilding, ensureAirportHangars, setFx, osmStats, groundVehicles, vehicleName, hitVehicle, fuelStations, fuelStationsOnline, streetSpot, streetName, pedestrianCount } from './osm.js';
 
 // ---------------- ships ----------------
 let ships = [], shipGroup, shipTarget = 0;

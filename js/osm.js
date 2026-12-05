@@ -6,7 +6,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { carGeometries, CAR_TYPES, trainGeometries } from './models.js';
 import { landmarkCovers } from './landmarks.js';
 import { vehLamp } from './detail.js';
-import { origin, toLocal, lon2tx, lat2ty, ty2lat, tx2lon, heightAt, groundInfo, loadElev, env, runwaysNear } from './world.js';
+import { origin, toLocal, toGeo, lon2tx, lat2ty, ty2lat, tx2lon, heightAt, heightLocal, groundInfo, loadElev, env, runwaysNear } from './world.js';
+import { buildPerson, randomPerson, animatePerson } from './people.js';
 
 const D2R = Math.PI / 180, MPD = 6378137 * D2R, BZ = 15;
 const wrapLon = l => ((l + 540) % 360 + 360) % 360 - 180;
@@ -617,9 +618,12 @@ function buildBTile(t, els) {
       const pts = g.map(n => ctx.local(n.lat, n.lon)), hs = g.map(n => heightAt(n.lat, n.lon));
       const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
       const hw = tg.highway, sp = /motorway|trunk/.test(hw) ? 30 : /primary|secondary/.test(hw) ? 17 : 11;
-      t.roads.push({ pts, hs, cum, len: cum[cum.length - 1], sp, oneway: tg.oneway === 'yes' || /motorway/.test(hw), w: /motorway|trunk/.test(hw) ? 3 : 1 });
+      const lanes = parseInt(tg.lanes) || 0, hw0 = hw.replace('_link', '');
+      const half = lanes ? Math.min(12, lanes * 1.7) : ({ motorway: 7.5, trunk: 7, primary: 5.6, secondary: 5, tertiary: 4.4 })[hw0] || 3.6;
+      t.roads.push({ pts, hs, cum, len: cum[cum.length - 1], sp, hw0, oneway: tg.oneway === 'yes' || /motorway/.test(hw), w: /motorway|trunk/.test(hw) ? 3 : 1, name: tg.name || tg.ref || '', walk: !/motorway|trunk/.test(hw) && tg.foot !== 'no' && tg.bridge !== 'yes' && tg.tunnel !== 'yes', half: hw.includes('_link') ? Math.min(half, 4) : half, tunnel: tg.tunnel === 'yes' || tg.covered === 'yes', bridge: tg.bridge === 'yes', marked: /^(motorway|trunk|primary|secondary|tertiary)$/.test(hw0) });
     }
   }
+  roadSurfaces(t, ctx);
   if (Wl.count) { t.wallMesh = Wl.mesh(wallMat); t.group.add(t.wallMesh); }
   if (Rf.count) { t.roofMesh = Rf.mesh(roofMat); t.group.add(t.roofMesh); }
   if (Dr.p.length) {
@@ -630,6 +634,56 @@ function buildBTile(t, els) {
   bGroup.add(t.group);
   placeBTile(t);
   spawnCars(t);
+}
+// Street surfaces for when you are down among them: asphalt, a dashed centre line on the bigger roads, and concrete
+// pavements either side of the streets people walk along. Satellite photos of city streets are mostly building shadow.
+const roadMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -6 });
+const _rc = new THREE.Color();
+function roadSurfaces(t, ctx) {
+  const P = [], C = [];
+  const quad = (a, b, c, d, col) => {
+    _rc.set(col);
+    // wind every flat face so its front faces up: a double-sided material lights a back face with its normal reversed
+    const up = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]) >= 0;
+    for (const v of up ? [a, b, c, a, c, d] : [a, c, b, a, d, c]) { P.push(v[0], v[1], v[2]); C.push(_rc.r, _rc.g, _rc.b); } };
+  const hAt = (x, z) => { const g = ctx.geo(x, z); return heightAt(g.lat, g.lon); };
+  for (const r of t.roads) {
+    if (r.tunnel || r.len < 4) continue;
+    // resample every ~8 m so the ribbon follows the ground between the mapped nodes
+    const pts = [];
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const a = r.pts[i], b = r.pts[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(L / 8));
+      for (let k = 0; k < n; k++) pts.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
+    }
+    pts.push(r.pts[r.pts.length - 1]);
+    if (pts.length < 2) continue;
+    const nrm = pts.map((p, i) => {
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1;
+      return [-dz / L, dx / L];
+    });
+    const ys = pts.map((p, i) => r.bridge ? r.hs[0] + (r.hs[r.hs.length - 1] - r.hs[0]) * i / (pts.length - 1) + 6 : hAt(p[0], p[1]));
+    const H = r.half, asphalt = r.sp >= 30 ? '#707276' : '#66686c', walk = r.walk && r.sp < 30;
+    const edge = (i, off, dy) => [pts[i][0] + nrm[i][0] * off, ys[i] + dy, pts[i][1] + nrm[i][1] * off];
+    let run = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      quad(edge(i, -H, 0.08), edge(i + 1, -H, 0.08), edge(i + 1, H, 0.08), edge(i, H, 0.08), asphalt);
+      if (walk) for (const s of [-1, 1]) {   // kerbed pavement, a little higher than the road
+        const i0 = s > 0 ? H : -H - 2.8, i1 = s > 0 ? H + 2.8 : -H;
+        quad(edge(i, i0, 0.2), edge(i + 1, i0, 0.2), edge(i + 1, i1, 0.2), edge(i, i1, 0.2), '#9a9893');
+        const k = s > 0 ? H : -H;   // kerb face
+        quad(edge(i, k, 0.08), edge(i + 1, k, 0.08), edge(i + 1, k, 0.2), edge(i, k, 0.2), '#b5b2ab');
+      }
+      const seg = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+      if (r.marked && !r.oneway && seg > 0.5 && (Math.floor(run / 3) % 3 !== 2)) quad(edge(i, -0.08, 0.1), edge(i + 1, -0.08, 0.1), edge(i + 1, 0.08, 0.1), edge(i, 0.08, 0.1), r.sp >= 17 ? '#d8b23a' : '#e6e6e0');
+      run += seg;
+    }
+  }
+  if (!P.length) return;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  g.computeVertexNormals();
+  t.roadMesh = new THREE.Mesh(g, roadMat); t.roadMesh.receiveShadow = true; t.roadMesh.renderOrder = 1;
+  t.group.add(t.roadMesh);
 }
 function placeBTile(t) { const c = toLocal(t.clat, t.clon); t.ax = c.x; t.az = c.z; if (t.group) t.group.position.set(c.x, 0, c.z); t.over = origin.ver; }
 function disposeBTile(t) {
@@ -803,6 +857,87 @@ function updateCars(dt, camPos) {
   for (const k in trainMeshes) { const m = trainMeshes[k]; m.count = tc[k]; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
 }
 const _cfr = new THREE.Color('#7a4a32');
+
+// ---------------- pedestrians ----------------
+// People of every age, build and background walk the pavements of the streets near the camera, drawn from the
+// region's mix (people.js). Each is a skinned mesh, built when it appears and freed when it is left behind.
+const PED_MAX = 64, PED_R = 260;
+let peds = [], pedGroup = null, pedRoads = [], pedRoadT = 0;
+const sideOff = r => (r.half || 4) + 1.4;   // the middle of the pavement
+function pedPoint(q, out) {
+  const p = alongRoad(q, q.s, out); q.seg = p.i;
+  const off = q.side * q.off; out.x = p.x - p.dz * off * q.dir; out.z = p.z + p.dx * off * q.dir;
+  return out;
+}
+function spawnPed(camPos, nearOK) {
+  if (!pedRoads.length) return;
+  for (let tries = 0; tries < 6; tries++) {
+    const { t, r } = pedRoads[Math.floor(Math.random() * pedRoads.length)];
+    if (t.st !== 2) continue;
+    const q = { t, road: r, s: Math.random() * r.len, dir: Math.random() < 0.5 ? 1 : -1, side: Math.random() < 0.5 ? 1 : -1, off: sideOff(r) + Math.random() * 1.4, seg: 0, pause: 0 };
+    const p = pedPoint(q, {}), d = Math.hypot(p.x - camPos.x, p.z - camPos.z);
+    if (d > PED_R || (!nearOK && d < 60)) continue;
+    const g = toGeo(p.x, p.z), look = randomPerson(Math.random, g.lat, g.lon);
+    const person = buildPerson(look);
+    q.person = person; q.sp = person.sp.walk * (0.8 + Math.random() * 0.35); q.mood = Math.random();
+    person.root.matrixAutoUpdate = true; pedGroup.add(person.root);
+    peds.push(q); return;
+  }
+}
+function removePed(q) { pedGroup.remove(q.person.root); q.person.dispose(); q.dead = true; }
+const _pp = {};
+function updatePeds(dt, camPos, agl, now) {
+  if (!pedGroup) { pedGroup = new THREE.Group(); scene.add(pedGroup); }
+  const on = agl < 400 && carDensity > 0;
+  pedGroup.visible = on;
+  if (!on) { if (peds.length) { peds.forEach(removePed); peds = []; } return; }
+  // streets you can walk along near the camera (refreshed every two seconds)
+  if (now > pedRoadT) {
+    pedRoadT = now + 2000; pedRoads = [];
+    for (const t of bTiles.values()) if (t.st === 2 && t.roads) for (const r of t.roads) {
+      if (!r.walk || r.len < 25) continue;
+      const a = r.pts[0], b = r.pts[r.pts.length - 1], m = r.pts[r.pts.length >> 1];
+      const near = [a, b, m].some(p => Math.hypot(t.ax + p[0] - camPos.x, t.az + p[1] - camPos.z) < PED_R + 150);
+      if (near) for (let k = 0; k < Math.min(4, Math.ceil(r.len / 120)); k++) pedRoads.push({ t, r });   // longer streets get more people
+    }
+  }
+  const want = Math.min(PED_MAX, Math.round(pedRoads.length * 1.2));
+  for (let i = 0; i < 2 && peds.length < want; i++) spawnPed(camPos, peds.length < want * 0.5);
+  for (const q of peds) {
+    if (q.t.st !== 2) { removePed(q); continue; }
+    const r = q.road;
+    if (q.pause > 0) q.pause -= dt;   // stopping to look around now and then
+    else {
+      q.s += q.dir * q.sp * dt;
+      if (q.s > r.len || q.s < 0) { q.s = Math.max(0, Math.min(r.len, q.s)); q.dir = -q.dir; }   // turn round, same pavement
+      else if (Math.random() < dt * 0.01) q.pause = 2 + Math.random() * 6;
+    }
+    const p = pedPoint(q, _pp);
+    if (Math.hypot(p.x - camPos.x, p.z - camPos.z) > PED_R + 120) { removePed(q); continue; }
+    const o = q.person.root; o.position.set(p.x, heightLocal(p.x, p.z) + 0.2, p.z);
+    o.rotation.y = Math.atan2(-p.dx, -p.dz);
+    animatePerson(q.person, dt, q.pause > 0 ? 0 : q.sp);
+  }
+  peds = peds.filter(q => !q.dead);
+}
+export const pedestrianCount = () => peds.length;
+export const pedestrians = () => peds;   // debugging
+export function shiftPeds() { pedRoadT = 0; }
+// The nearest walkable street to a point (world coordinates): a spot on its pavement, facing along it, and its name.
+export function streetSpot(x, z, maxD = 400) {
+  let best = null, bd = maxD;
+  for (const t of bTiles.values()) if (t.st === 2 && t.roads) for (const r of t.roads) {
+    if (!r.walk) continue;
+    for (let i = 0; i < r.pts.length - 1; i++) {
+      const ax = t.ax + r.pts[i][0], az = t.az + r.pts[i][1], bx = t.ax + r.pts[i + 1][0], bz = t.az + r.pts[i + 1][1];
+      const vx = bx - ax, vz = bz - az, L2 = vx * vx + vz * vz || 1, u = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / L2));
+      const px = ax + vx * u, pz = az + vz * u, d = Math.hypot(px - x, pz - z) - (r.name ? 15 : 0) - (r.sp >= 17 ? 10 : 0);   // prefer named, bigger streets
+      if (d < bd) { bd = d; const L = Math.sqrt(L2), off = sideOff(r); best = { x: px - vz / L * off, z: pz + vx / L * off, hdg: Math.atan2(vx, -vz), name: r.name }; }
+    }
+  }
+  return best;
+}
+export function streetName(x, z) { const s = streetSpot(x, z, 30); return s ? s.name : ''; }
 // Road vehicles and trains near a point, for the sensors (radar / targeting pod) and weapons.
 export function groundVehicles(p, range) {
   const out = [], r2 = range * range;
@@ -926,6 +1061,7 @@ export function raze(lat, lon, r) {
 export function razedAt(lat, lon) { for (const [a, o, r] of razed) { const dx = (lon - o) * 111320 * Math.cos(a * Math.PI / 180), dz = (lat - a) * 110540; if (dx * dx + dz * dz < r * r) return true; } return false; }
 export function nukeBlast(p, r0, r1) {
   let nDeb = 0;
+  scatterPeds(p, r1, r1 * 3);
   for (const t of bTiles.values()) {
     if (t.st !== 2) continue;
     const lx = p.x - t.ax, lz = p.z - t.az;
@@ -937,8 +1073,19 @@ export function nukeBlast(p, r0, r1) {
     if (t.trees) for (const q of t.trees) if (q.alive) { const dx = q.x - lx, dz = q.z - lz, d = Math.hypot(dx, dz); if (d >= r0 && d < r1) breakTree(t, q, { x: dx, z: dz }); }
   }
 }
+// Pedestrians near an explosion run away from it; those right at it are gone.
+function scatterPeds(p, rGone, rRun) {
+  for (const q of peds) {
+    if (q.dead) continue;
+    const o = q.person.root.position, d = Math.hypot(o.x - p.x, o.z - p.z);
+    if (d < rGone) removePed(q);
+    else if (d < rRun) { const a = alongRoad(q, q.s, {}); if (a.dx * (o.x - p.x) + a.dz * (o.z - p.z) < 0) q.dir = -q.dir; q.sp = q.person.sp.run; q.pause = 0; }
+  }
+  peds = peds.filter(q => !q.dead);
+}
 // Weapons: knock down everything within a radius of p.
 export function blast(p, radius) {
+  scatterPeds(p, radius * 1.5, radius * 12 + 150);
   for (const t of bTiles.values()) {
     if (t.st !== 2) continue;
     const lx = p.x - t.ax, lz = p.z - t.az;
@@ -1011,10 +1158,11 @@ export function updateOsm(dt, camPos, opts, now) {
   bGroup.visible = opts.buildings; for (const k in carMeshes) carMeshes[k].visible = opts.buildings && carDensity > 0; for (const k in trainMeshes) trainMeshes[k].visible = opts.buildings;
   bUni.uNight.value = Math.min(1, Math.max(0, (0.62 - env.day) / 0.4)) * 1.4;
   vehLamp.value = Math.min(1, Math.max(0, (0.55 - env.day) / 0.3));   // player vehicle head and tail lamps
-  for (const t of bTiles.values()) if (t.treeMesh) for (const m of t.treeMesh) m.visible = treesOn;
+  for (const t of bTiles.values()) { if (t.treeMesh) for (const m of t.treeMesh) m.visible = treesOn; if (t.roadMesh) t.roadMesh.visible = opts.agl < 900; }
   updateDestruction(dt);
-  if (!opts.buildings) return;
+  if (!opts.buildings) { if (pedGroup) pedGroup.visible = false; return; }
   updateCars(dt, camPos);
+  updatePeds(dt, camPos, opts.agl, now);
   const { toGeo } = opts;
   const g = toGeo(camPos.x, camPos.z);
   updateSky(g, opts.agl, now);

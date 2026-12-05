@@ -6,6 +6,7 @@ import * as W from './world.js';
 import { buildShip, SHIP_TYPES, buildAircraft, buildVehicle } from './models.js';
 import { buildCar, buildHumvee, buildTank, buildTechnical, buildSubmarine, buildServiceTruck } from './vehmodels.js';
 import { buildInterior } from './interiors.js';
+import { buildPerson, animatePerson, defaultPerson } from './people.js';
 
 const D2R = Math.PI / 180, KT = 0.514444, G = 9.80665;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -19,6 +20,8 @@ const fmtT = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + 
 
 // ---------------- vehicle catalogue ----------------
 export const VEHICLES = [
+  { id: 'v_walk', cat: 'On foot', cls: 'person', name: 'Walk (on foot)', mass: 70, power: 0.3, vmax: 5, vrev: 1, fuel: 1, fuelName: '', armor: 1, crew: '1',
+    desc: 'Explore a city on foot. You start on the pavement of a street in the town or city the chosen airport serves, with pedestrians walking along the streets. Choose below whether you walk as a woman or a man. W/S walk, A/D turn, hold Shift to run, Space to jump.' },
   { id: 'v_sedan', cat: 'Cars and trucks', cls: 'car', name: 'Family sedan', body: 'sedan', paint: '#203c78', mass: 1500, power: 150, vmax: 58, vrev: 9, cda: 0.62, crr: 0.012, wheelbase: 2.8, grip: 0.95, fuel: 46, fuelName: 'Petrol', bsfc: 0.26, idle: 0.0002, armor: 1, crew: '1 + 4', gears: 6,
     desc: 'Mid-size saloon, 150 kW petrol engine, six-speed automatic, 60 litre tank. Refuel at real petrol stations from OpenStreetMap (O shows the nearest one).' },
   { id: 'v_suv', cat: 'Cars and trucks', cls: 'car', name: 'SUV', body: 'suv', paint: '#5b5f66', mass: 2100, power: 220, vmax: 55, vrev: 9, cda: 0.95, crr: 0.013, wheelbase: 2.9, grip: 0.9, fuel: 63, fuelName: 'Petrol', bsfc: 0.27, idle: 0.0003, armor: 1.2, crew: '1 + 6', gears: 8,
@@ -54,7 +57,8 @@ const SHIP_VLS = { destroyer: [0, 4, -45], patrol: [0, 3, 6] };
 
 export function vehicleModel(spec) {
   let m;
-  if (spec.cls === 'car') m = spec.body === 'humvee' ? buildHumvee(spec.paint) : buildCar(spec.body, spec.paint);
+  if (spec.cls === 'person') { const p = buildPerson(spec.look || defaultPerson()); m = { root: p.root, person: p, len: p.len, wid: p.wid, hgt: p.hgt, radius: p.radius, eye: p.eye }; }
+  else if (spec.cls === 'car') m = spec.body === 'humvee' ? buildHumvee(spec.paint) : buildCar(spec.body, spec.paint);
   else if (spec.cls === 'tank') m = buildTank(spec.paint, spec.style);
   else if (spec.cls === 'sub') m = buildSubmarine();
   else {
@@ -108,7 +112,7 @@ export class Vehicle {
   }
   get inside() { return !!this.interior && this.inner === 'interior'; }
   stationName() {
-    if (!this.interior) return this.cls === 'ship' ? 'Bridge' : 'Cockpit view';
+    if (!this.interior) return this.cls === 'ship' ? 'Bridge' : this.cls === 'person' ? 'First person' : 'Cockpit view';
     if (this.inner === 'interior') return this.interior.label;
     return this.cls === 'sub' ? 'Periscope (photonics mast)' : this.cls === 'tank' ? "Gunner's sight" : 'Roof gunner';
   }
@@ -148,7 +152,8 @@ export class Vehicle {
   step(dt, keys, ctx) {
     const k = c => keys.has(c);
     if (this.crashed) { this.wreck(dt, ctx); this.sync(); return; }
-    if (this.cls === 'car' || this.cls === 'tank') this.stepLand(dt, k, ctx); else this.stepSea(dt, k, ctx);
+    if (this.cls === 'person') this.stepWalk(dt, k, ctx);
+    else if (this.cls === 'car' || this.cls === 'tank') this.stepLand(dt, k, ctx); else this.stepSea(dt, k, ctx);
     // fuel
     if (!this.spec.nuclear && ctx.fuelUse) { this.fuel = Math.max(0, this.fuel - this.ff * dt); if (this.fuel <= 0 && !this.outOfFuel) { this.outOfFuel = true; this.say('Out of fuel — engine stopped. Refuel with O', 5); } }
     if (this.fuel > 0) this.outOfFuel = false;
@@ -224,6 +229,60 @@ export class Vehicle {
     // driving into the sea
     this.waterT -= dt;
     if (this.waterT <= 0) { this.waterT = 0.25; if (isWater(this.pos.x, this.pos.z) && gy <= W.SEA + 0.6) { ctx.cs.dust(this.pos.clone(), true); this.doCrash('Drove into the water'); } }
+  }
+
+  // on foot: walk, run (Shift, while you have the breath), turn, jump; buildings, cars and deep water stop you
+  stepWalk(dt, k, ctx) {
+    const p = this.model.person, sp = p.sp, H = W.heightLocal;
+    const fw = k('KeyW') || k('ArrowUp'), bk = k('KeyS') || k('ArrowDown'), run = k('ShiftLeft') || k('ShiftRight');
+    const st = (k('KeyD') || k('ArrowRight') ? 1 : 0) - (k('KeyA') || k('ArrowLeft') ? 1 : 0);
+    if (this.stamina == null) { this.stamina = 1; this.walked = 0; this.streetT = 0; this.street = ''; this.puffed = false; }
+    const running = fw && run && !this.puffed;
+    const want = fw ? (running ? sp.run : sp.walk) : bk ? -sp.walk * 0.55 : 0;
+    if (!this.air) this.v += clamp(want - this.v, -dt * 7, dt * (running ? 4.5 : 3.5));
+    const fast = Math.abs(this.v) > sp.walk * 1.45;
+    this.stamina = clamp(this.stamina + dt * (fast ? -1 / (p.look.age === 'older' ? 10 : p.look.build === 'heavy' ? 16 : 28) : 1 / 14), 0, 1);
+    if (this.stamina <= 0.01 && !this.puffed) { this.puffed = true; this.say('Out of breath — walk for a bit', 2); }
+    if (this.puffed && this.stamina > 0.35) this.puffed = false;
+    this.yawRate = st * (fast ? 1.7 : 2.4); this.hdg += this.yawRate * dt;
+    // move, sliding along walls and parked obstacles
+    const f = fwdOf(this.hdg), dx = f.x * this.v * dt, dz = f.z * this.v * dt, y = this.pos.y + 1;
+    const blocked = (x, z) => {
+      const sg = Math.sign(this.v || 1), px = x + f.x * 0.3 * sg, pz = z + f.z * 0.3 * sg;
+      if (W.obstacleHits([{ x: px, y, z: pz }]).building) return 'wall';
+      if (isWater(px, pz) && H(px, pz) <= W.SEA + 0.5) return 'water';
+      for (const c of W.groundVehicles({ x: px, y, z: pz }, 3)) if (Math.hypot(c.wx - px, c.wz - pz) < (c.n ? 2.2 : 1.6)) return 'car';
+      return null;
+    };
+    if (dx || dz) {
+      const b = blocked(this.pos.x + dx, this.pos.z + dz);
+      if (!b) { this.pos.x += dx; this.pos.z += dz; }
+      else if (!blocked(this.pos.x + dx, this.pos.z)) this.pos.x += dx;
+      else if (!blocked(this.pos.x, this.pos.z + dz)) this.pos.z += dz;
+      else { this.v *= 0.3; if (b === 'water' && this.msgT <= 0) { this.say('The water is too deep to wade into', 1.5); this.msgT = 3; } }
+    }
+    this.walked += Math.abs(this.v) * dt;
+    // ground and jumping
+    const gy = H(this.pos.x, this.pos.z) + 0.14;   // between the road surface and the raised pavement
+    if (!this.air && k('Space') && !this.jumpHeld) { this.air = true; this.vy = p.look.age === 'older' ? 2.2 : 3.6; }
+    this.jumpHeld = k('Space');
+    if (this.air) { this.vy -= G * dt; this.pos.y += this.vy * dt; if (this.pos.y <= gy) { this.pos.y = gy; this.air = false; this.vy = 0; } }
+    else this.pos.y = gy;
+    this.pitch = 0; this.roll = 0; this.q.setFromEuler(_e.set(0, -this.hdg, 0, 'YXZ'));
+    this.agl = Math.max(0, this.pos.y - gy);
+    animatePerson(p, dt, this.v, this.air);
+    this.n1 = 0; this.rpm = 0; this.ff = 0; this.thr = Math.abs(this.v) / sp.run; this.gear = '';
+    // the street you are on, and (until you start walking) a move onto the nearest street once the map has loaded
+    this.streetT -= dt;
+    if (this.streetT <= 0) {
+      this.streetT = 1;
+      if (this.needStreet && this.walked < 3) {
+        const s = W.streetSpot(this.pos.x, this.pos.z, 600);
+        if (s) { this.needStreet = false; this.place(s.x, s.z, s.hdg); this.say(s.name ? 'You are on ' + s.name : 'You are on the street', 4); }
+      }
+      if (this.needStreet && (this.walked >= 3 || (this.needT = (this.needT || 0) + 1) > 120)) this.needStreet = false;
+      this.street = W.streetName(this.pos.x, this.pos.z) || '';
+    }
   }
 
   collide(dt, ctx, f, r) {
@@ -303,7 +362,7 @@ export class Vehicle {
     this.updateAttitude(dt);
   }
   updateAttitude(dt) {
-    if (this.cls === 'car' || this.cls === 'tank') { this.q.setFromEuler(_e.set(this.pitch, -this.hdg, this.roll, 'YXZ')); return; }
+    if (this.cls === 'car' || this.cls === 'tank' || this.cls === 'person') { this.q.setFromEuler(_e.set(this.pitch, -this.hdg, this.roll, 'YXZ')); return; }
     const t = performance.now() / 1000, L = this.model.len, surf = this.cls !== 'sub' || this.depth < 6;
     const wave = surf ? 1 / Math.max(1, L / 25) : 0;
     const heel = clamp(-this.yawRate * this.v * (this.cls === 'sub' ? 0.3 : 0.9) / Math.max(1, L / 40), -0.2, 0.2);
@@ -445,6 +504,7 @@ export class Vehicle {
   }
   key(e, cs) {
     const c = e.code, sea = this.cls === 'ship' || this.cls === 'sub';
+    if (this.cls === 'person') return c === 'KeyR' || c === 'KeyC' || c === 'Enter' || c === 'NumpadEnter' || c === 'Space';   // nothing to fire on foot
     if (sea && (c === 'KeyW' || (c === 'ArrowUp' && this.cls === 'ship'))) { this.order = Math.min(4, this.order + 1); this.say('Engine order: ' + ORDER_NAMES[this.order + 3], 1.6); return true; }
     if (sea && (c === 'KeyS' || (c === 'ArrowDown' && this.cls === 'ship'))) { this.order = Math.max(-3, this.order - 1); this.say('Engine order: ' + ORDER_NAMES[this.order + 3], 1.6); return true; }
     if (this.cls === 'sub' && c === 'KeyP') { this.depthOrder = e.shiftKey ? 0 : 18; this.say(e.shiftKey ? 'Surface, surface, surface' : 'Make your depth 18 m — periscope depth', 2); return true; }
@@ -491,6 +551,7 @@ export class Vehicle {
   }
   doCrash(cause) { if (this.crashed) return; this.crashed = true; this.crashCause = cause; this.v = 0; this.events.push('crash'); }
   wreck(dt, ctx) {   // ships settle and sink, the sub goes down, land vehicles burn
+    if (this.cls === 'person') { this.pitch = Math.max(-Math.PI / 2, this.pitch - dt * 3); this.q.setFromEuler(_e.set(this.pitch, -this.hdg, 0, 'YXZ')); return; }
     if (this.cls === 'ship') { this.pos.y -= dt * Math.max(0.15, 30 / this.model.len); this.roll += dt * 0.01; this.q.setFromEuler(_e.set(this.pitch, -this.hdg, this.roll, 'YXZ')); }
     else if (this.cls === 'sub') { this.depth += dt * 2; this.pos.y = W.SEA - this.spec.axis - this.depth; }
     if (Math.random() < dt * 6) ctx.cs.trail(this.pos.clone().add(new THREE.Vector3(0, this.model.hgt * 0.5, 0)), 'damage');
@@ -792,6 +853,7 @@ export class Service {
   request(pl, shift) {
     if (this.job && this.job.phase === 'leave') this.clearJob();   // the crew drives off on its own; don't block a new request
     if (this.job) { this.msg('Refuelling stopped', 2); this.finish(pl); return; }
+    if (pl.cls === 'person') { this.msg('No fuel needed on foot', 2); return; }
     if (pl.isVehicle) return this.requestVehicle(pl);
     const s = pl.spec;
     if (!pl.onGround && !pl.wow && pl.agl > 3) {

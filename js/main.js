@@ -13,6 +13,8 @@ import { Strike } from './strike.js';
 import { Sound } from './audio.js';
 import { Ops, seatsOf, parseWaypoint } from './ops.js';
 import { Atc } from './atc.js';
+import { LOOKS, defaultPerson, speeds } from './people.js';
+import { overpassQuery } from './osm.js';
 
 const D2R = Math.PI / 180, KT = 0.514444, FT = 0.3048;
 const $ = id => document.getElementById(id);
@@ -97,6 +99,10 @@ function specRows(a) {
     ['Stall / rotate', `${a.perf.vs} / ${a.perf.vr} kt`], ['Ceiling', a.perf.ceil.toLocaleString() + ' ft'], ['Controls', a.ctrl.fbw ? 'Fly-by-wire' : 'Conventional'], ['Limit load', `+${a.ctrl.glim} g`], ['Armament', arm]];
 }
 function vehRows(v) {
+  if (v.cls === 'person') {
+    const L = C.person || defaultPerson(), s = speeds(L);
+    return [['Type', 'On foot'], ['Walking as', L.sex === 'm' ? 'Man' : 'Woman'], ['Height', (L.height || 1.7).toFixed(2) + ' m'], ['Walking', (s.walk * 3.6).toFixed(1) + ' km/h'], ['Running', (s.run * 3.6).toFixed(1) + ' km/h']];
+  }
   const w = v.weapons, sea = v.cls === 'ship' || v.cls === 'sub';
   const arm = w ? [w.gun ? w.gun.name + ' (' + w.gun.rounds + ')' : null, w.mg ? w.mg.name : null, w.torp ? w.torp.n + ' × ' + w.torp.name : null, ...(w.missiles || []).map(m => m.n + ' × ' + m.name)].filter(Boolean).join(', ') : 'None';
   const mass = v.mass >= 1e6 ? Math.round(v.mass / 1000).toLocaleString() + ' t' : v.mass >= 10000 ? (v.mass / 1000).toFixed(1) + ' t' : v.mass.toLocaleString() + ' kg';
@@ -114,15 +120,20 @@ function renderAcList() {
 function selectAc(id) {
   if (!ALL.some(x => x.id === id)) id = 'c172';
   C.ac = id; save(); renderAcList();
-  const a = specOf(id), veh = VEHICLE_MAP.has(id);
+  const a = specOf(id), veh = VEHICLE_MAP.has(id), person = a.cls === 'person';
+  if (person) { if (!C.person || C.person.seed !== LOOKS[C.person.sex]?.seed) { C.person = { ...LOOKS[C.person && C.person.sex === 'm' ? 'm' : 'f'] }; save(); } a.look = C.person; syncPersonUI(); }
+  $('personBox').style.display = person ? '' : 'none';
   $('acName').textContent = a.name;
   $('acSpecs').innerHTML = (veh ? vehRows(a) : specRows(a)).map(r => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('');
   $('payPct').closest('.row').style.display = veh ? 'none' : '';
-  $('fuelPct').closest('.row').style.display = a.nuclear ? 'none' : '';
+  $('fuelPct').closest('.row').style.display = a.nuclear || person ? 'none' : '';
   $('acDesc').textContent = a.desc;
   preview.set(a);
   updateSummary();
 }
+// the person you walk as: the woman or the man (people.js LOOKS)
+function syncPersonUI() { if (C.person) $('perSex').value = C.person.sex; }
+$('perSex').addEventListener('change', () => { C.person = { ...LOOKS[$('perSex').value] }; save(); selectAc(C.ac); });
 $('acList').addEventListener('click', e => { const it = e.target.closest('[data-ac]'); if (it) selectAc(it.dataset.ac); });
 $('acList').addEventListener('keydown', e => { if (e.key === 'Enter') { const it = e.target.closest('[data-ac]'); if (it) selectAc(it.dataset.ac); } });
 
@@ -143,12 +154,13 @@ const preview = (() => {
   const grid = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: ft, transparent: true, depthWrite: false })); sc.add(grid);
   const catcher = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.45 })); catcher.position.y = 0.01; catcher.receiveShadow = true; sc.add(catcher);
   const cam = new THREE.PerspectiveCamera(30, 1, 0.1, 2000);
-  let obj = null, rad = 10, ang = 0.8;
+  let obj = null, rad = 10, ang = 0.8, lookY = null;
   return {
     set(spec) {
       if (obj) sc.remove(obj);
       if (spec.cls) {   // vehicle, ship or submarine
         const m = vehicleModel(spec); obj = m.root; rad = m.radius; sc.add(obj);
+        lookY = null; if (spec.cls === 'person') { rad = m.hgt * 0.55; lookY = m.hgt * 0.52; }
         obj.position.y = spec.cls === 'ship' ? (m.draft || 0) : spec.cls === 'sub' ? m.R : 0;
         obj.traverse(o => { if (o.isMesh) { o.castShadow = true; } });
       } else { const m = buildAircraft(spec); obj = m.root; rad = m.radius; sc.add(obj); attachGLB(m, spec); obj.position.y = spec.geo.gear.h; }
@@ -162,7 +174,7 @@ const preview = (() => {
       if (cv.width !== Math.round(w * devicePixelRatio)) { r.setPixelRatio(devicePixelRatio); r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); }
       ang += 0.004;
       const dd = rad * 3.3 / Math.min(1, cam.aspect / 1.6);
-      cam.position.set(Math.sin(ang) * dd, rad * 0.75, Math.cos(ang) * dd); cam.lookAt(0, rad * 0.12, 0);
+      cam.position.set(Math.sin(ang) * dd, lookY != null ? lookY * 1.25 : rad * 0.75, Math.cos(ang) * dd); cam.lookAt(0, lookY != null ? lookY : rad * 0.12, 0);
       r.render(sc, cam);
     },
   };
@@ -418,6 +430,35 @@ async function loadElevAround(lat, lon, zs) {
   for (const z of zs) { const tx = Math.floor(W.lon2tx(lon, z)), ty = Math.floor(W.lat2ty(lat, z)); for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) ps.push(W.loadElev(z, tx + dx, ty + dy, 0)); }
   await Promise.race([Promise.all(ps), new Promise(r => setTimeout(r, 9000))]);
 }
+// The centre of the town or city an airport serves (OpenStreetMap place nodes): the biggest nearby place wins.
+async function findTown(lat, lon) {
+  // the city the airport is listed under, geocoded with Nominatim (quick); Overpass place nodes as the fallback
+  const a = AIRPORT_MAP.get(C.apt), key = 'fs.town.' + C.apt;
+  try { const hit = JSON.parse(localStorage.getItem(key) || 'null'); if (hit) return hit; } catch (e) { /* storage unavailable */ }
+  if (a && a[2]) {
+    try {
+      const ac = new AbortController(), to = setTimeout(() => ac.abort(), 8000);
+      const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=en&q=' + encodeURIComponent(a[2]), { signal: ac.signal }); clearTimeout(to);
+      const js = r.ok ? await r.json() : null;
+      if (js && js[0] && W.distGeo({ lat, lon }, { lat: +js[0].lat, lon: +js[0].lon }) < 80000) {
+        const t = { lat: +js[0].lat, lon: +js[0].lon, name: a[2].split(',')[0].trim() };
+        try { localStorage.setItem(key, JSON.stringify(t)); } catch (e) { /* storage unavailable */ }
+        return t;
+      }
+    } catch (e) { /* fall through to Overpass */ }
+  }
+  try {
+    const js = await Promise.race([overpassQuery(`[out:json][timeout:25];node["place"~"^(city|town)$"](around:40000,${lat.toFixed(4)},${lon.toFixed(4)});out qt 80;`, 'town1:' + lat.toFixed(2) + ',' + lon.toFixed(2), 16000, Date.now() + 20000), new Promise(r => setTimeout(() => r(null), 21000))]);
+    let best = null, bs = -1e9;
+    for (const e of (js && js.elements) || []) {
+      if (e.lat == null) continue;
+      const pop = parseInt(String((e.tags && e.tags.population) || '').replace(/[^0-9]/g, '')) || (e.tags && e.tags.place === 'city' ? 150000 : 15000);
+      const d = W.distGeo({ lat, lon }, { lat: e.lat, lon: e.lon }), sc = Math.log(pop) - d / 12000;
+      if (sc > bs) { bs = sc; best = { lat: e.lat, lon: e.lon, name: (e.tags && (e.tags['name:en'] || e.tags.name)) || '' }; }
+    }
+    return best;
+  } catch (e) { return null; }
+}
 async function startDrive(spec) {
   if (!W.airports.has(C.apt)) { toast('Runway data is still loading'); return; }
   snd.init(); applySettings();
@@ -431,6 +472,13 @@ async function startDrive(spec) {
   if (model && !plane?.isVehicle) scene.remove(model.root);
   plane = null; model = null; cockpit = null; tub = null; service.reset(); resetOrdnance(scene); ops.reset(); atc.reset(); simRate = 1;
   let o = geoAlong(rw, end, 0), hdg = (end === 1 ? rw.hdg1 : rw.hdg2) * D2R;
+  const person = spec.cls === 'person'; let town = null;
+  if (person) {   // on foot: start in the middle of the town or city the airport serves
+    spec.look = C.person || defaultPerson();
+    $('loadText').textContent = 'Finding the nearest town…'; $('loadSub').textContent = '';
+    town = await findTown(o.lat, o.lon);
+    if (town) o = town;
+  }
   W.setOrigin(o.lat, o.lon); W.resetDynamic(); combat.reset();
   W.setTime(C.tod); W.setVisibility(C.vis);
   $('loadText').textContent = sea ? 'Looking for open water…' : 'Fetching elevation…';
@@ -454,6 +502,7 @@ async function startDrive(spec) {
   veh.msgFn = (t, d) => toast(t, d);
   veh.model.root.traverse(ob => { if (ob.isMesh) ob.castShadow = true; });
   if (sea) veh.place(0, 0, hdg);
+  else if (person) { veh.place(0, 0, hdg); veh.needStreet = true; }
   else { const g = geoAlong(rw, end, Math.min(60, rw.len * 0.05)), l = W.toLocal(g.lat, g.lon); veh.place(l.x, l.z, hdg); }
   plane = veh; model = veh.model;
   const wd = C.windDir * D2R, ws = C.windSpd * KT; env.wind.set(-Math.sin(wd) * ws, 0, Math.cos(wd) * ws); env.turb = +C.turb;
@@ -473,11 +522,27 @@ async function startDrive(spec) {
     tick();
   });
   if (!sea) veh.place(veh.pos.x, veh.pos.z, veh.hdg);   // elevation refined while loading
-  if (isCombat() || C.mission === 'battle') setupBattle(combat, veh, { difficulty: +C.difficulty, bandits: C.bandits, enemySpec: AIRCRAFT.find(a => a.id === C.enemyType) }, { Warship, Bandit });
+  if (person && S.buildings) {   // wait for the streets, then stand on the pavement of the nearest one
+    const t1 = performance.now();
+    await new Promise(res => {
+      const tick = () => {
+        W.update(0.016, camera, { agl: 2, buildings: S.buildings, trees: S.trees }); updateCamera(0.016);
+        const s = W.streetSpot(veh.pos.x, veh.pos.z, 700), os = W.osmStats();
+        $('loadText').textContent = 'Loading the streets' + (town && town.name ? ' of ' + town.name : '') + '…';
+        $('loadSub').textContent = os.loading + ' map downloads active';
+        $('loadBar').style.width = Math.min(100, 30 + (performance.now() - t1) / 450) + '%';
+        if (s || performance.now() - t1 > 45000) { if (s) { veh.place(s.x, s.z, s.hdg); veh.needStreet = false; veh.street = s.name; } res(); } else setTimeout(tick, 150);
+      };
+      tick();
+    });
+  }
+  if (person) toast(`On foot${town && town.name ? ' in ' + town.name : ''}${veh.street ? ', ' + veh.street : ''} · W/S walk, A/D turn, Shift run, Space jump`, 6);
+  else if (isCombat() || C.mission === 'battle') setupBattle(combat, veh, { difficulty: +C.difficulty, bandits: C.bandits, enemySpec: AIRCRAFT.find(a => a.id === C.enemyType) }, { Warship, Bandit });
   else toast(sea ? `${spec.name} · ${C.apt} coast · W/S engine orders, A/D rudder` : `${spec.name} · ${C.apt} · W/S drive, A/D steer`, 5);
   $('loading').classList.remove('show');
   state = 'fly'; flightStart = performance.now(); crashT = 0;
   applySettings();
+  if (person) { $('hint').textContent = 'Esc menu · Tab camera · 1 first person · H HUD · M map · W/S walk · A/D turn · Shift run · Space jump · drag to look around'; return; }
   $('hint').textContent = 'Esc menu · Tab camera · H HUD · M map · O refuel / rearm · ' + (sea ? 'W/S engine order · A/D rudder' + (spec.cls === 'sub' ? ' · ↑/↓ depth · P periscope depth' : '') : 'W/S drive · A/D steer · B brake') + (spec.cls === 'sub' ? ' · Space fire · R weapon · Shift+Space sonar ping' : spec.weapons ? ' · Space fire · Enter missile' : '');
 }
 
@@ -838,7 +903,7 @@ function updateCamera(dt) {
     return;
   }
   const pl = plane, m = model, rad = m.radius;
-  m.root.visible = true;
+  m.root.visible = !(pl.cls === 'person' && view === 'cockpit');   // first person: your own head would fill the view
   const near = view === 'cockpit' ? 0.04 : 0.3;
   if (camera.near !== near) { camera.near = near; camera.updateProjectionMatrix(); }
   if (pl.interior) {   // the inside view shows the cabin / control room and (for cars and the sub) hides the outer hull
@@ -854,6 +919,13 @@ function updateCamera(dt) {
     camera.quaternion.copy(pl.q).multiply(_q);
     // gentle g-induced head motion
     camera.position.addScaledVector(_v.set(0, -1, 0).applyQuaternion(pl.q), clamp((pl.nzAero || 1) - 1, -2, 6) * 0.012 * Math.min(rad, 6) / 6);
+  } else if (view === 'chase' && pl.cls === 'person') {   // over the shoulder, at head height
+    if (!camState.init) { camState.q.copy(pl.q); camState.init = true; }
+    camState.q.slerp(pl.q, 1 - Math.exp(-dt * 4));
+    const H = m.hgt, d = (H * 1.6 + 1.4) * look.dist;
+    const off = _v.set(0, H * 0.45 + 0.35, d).applyQuaternion(_q.setFromEuler(_e.set(-look.opitch + 0.15, look.oyaw - 0.4, 0, 'YXZ'))).applyQuaternion(camState.q);
+    camera.position.copy(pl.pos).add(off); camera.position.y += H * 0.55;
+    camera.up.set(0, 1, 0); camera.lookAt(_v.set(0, H * 0.88, -H * 0.6).applyQuaternion(pl.q).add(pl.pos));
   } else if (view === 'chase') {
     if (!camState.init) { camState.q.copy(pl.q); camState.init = true; }
     camState.q.slerp(pl.q, 1 - Math.exp(-dt * 3.5));
